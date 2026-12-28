@@ -49,8 +49,8 @@ func TestMain(m *testing.M) {
 
 // testPool returns a shared connection pool for the live schema-constraint
 // tests, bootstrapping the schema on first use. Tests skip instead of
-// failing when no database is reachable, since this repo has no CI wiring
-// and running one requires `make postgres-up`.
+// failing when no database is reachable; run `make postgres-up` locally.
+// CI starts PostgreSQL before running the tests.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
