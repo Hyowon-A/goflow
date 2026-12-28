@@ -1,4 +1,4 @@
-.PHONY: postgres-up postgres-down redis-up api worker test fmt vet check observability-up observability-down # Tells make that these names are commands, not files.
+.PHONY: postgres-up postgres-down redis-up api worker test fmt vet check observability-up observability-down hooks # Tells make that these names are commands, not files.
 
 postgres-up:
 	docker compose up -d postgres
@@ -22,6 +22,9 @@ vet:
 	go vet ./...
 
 check: fmt vet test
+
+hooks:
+	git config core.hooksPath .githooks
 
 redis-up:
 	docker compose up -d redis

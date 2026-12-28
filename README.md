@@ -230,6 +230,12 @@ Run formatting, static analysis, and tests:
 make check
 ```
 
+Enable the pre-commit hook (`gofmt` and `go vet`) once per clone:
+
+```sh
+make hooks
+```
+
 Run the local load check against PostgreSQL and Redis:
 
 ```sh

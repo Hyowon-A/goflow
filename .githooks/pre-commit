@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fast checks only; CI runs the full test suite. Enable with `make hooks`.
+unformatted=$(gofmt -l .) || exit 1
+if [ -n "$unformatted" ]; then
+	echo "pre-commit: run 'make fmt' and re-stage:" >&2
+	echo "$unformatted" >&2
+	exit 1
+fi
+exec go vet ./...
