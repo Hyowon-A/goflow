@@ -1,14 +1,15 @@
 # GoFlow
 
-GoFlow is a distributed workflow engine written in Go. It runs tasks in dependency
-order across many workers, and finishes the work even when workers crash.
+GoFlow is a distributed workflow engine written in Go. It schedules dependent
+tasks across workers and uses leases, retries and reconciliation to recover
+interrupted work.
 
-PostgreSQL stores all state and decides which worker owns a task. Redis Streams
-delivers the work.
+PostgreSQL stores workflow state and coordinates task ownership. Redis Streams
+distributes tasks to workers.
 
 ## Measured Results
 
-**No lost work when workers are killed.** Six runs with real worker processes
+**All 44 interrupted tasks recovered.** Six runs with real worker processes
 stopped by `SIGKILL`, 3,300 tasks in total:
 
 | Workers die | Interrupted tasks | Lost | Duplicate database writes | Recovery p95 |
@@ -16,6 +17,10 @@ stopped by `SIGKILL`, 3,300 tasks in total:
 | After receiving a message, before claiming the task | 16 | 0 | 0 | 7.5s |
 | After claiming outbox events, before publishing them | 24 | 0 | 0 | 31.0s |
 | While running, 2 of 4 workers | 4 | 0 | 0 | 5.8s |
+
+A unique constraint blocked four repeated writes to the test database.
+Each task produced one committed effect. These tests set `max_attempts` to 3.
+The p95 values pool interrupted tasks across both runs of each scenario.
 
 Before the recovery work, the first two cases left 32 and 27 of 100 tasks stuck.
 These runs use a 5 second worker lease; the default is 30 seconds. See the
@@ -43,7 +48,7 @@ How a workflow runs, from the request to the result:
 
 ![Twelve steps from the client request, through task execution, to the finished workflow](docs/images/workflow-execution.svg)
 
-When a process dies, any running worker recovers what it left behind:
+How surviving workers handle interrupted work:
 
 ![Four points where a process can stop, how each is found and how the work continues](docs/images/crash-recovery.svg)
 
@@ -55,7 +60,7 @@ When a process dies, any running worker recovers what it left behind:
 | Only one worker owns a task at a time | Conditional claim and lease in PostgreSQL |
 | A late worker cannot overwrite a newer result | Completion checks the owner, attempt and lease |
 | A task starts only after all its predecessors complete | Checked in the query that queues it |
-| Crashed work resumes while a worker is running | Leases, message reclaiming and reconciliation |
+| Surviving workers requeue expired tasks with attempts remaining | Leases, message reclaiming and reconciliation |
 
 Limits:
 
@@ -72,7 +77,7 @@ Limits:
 
 ## Quick Start
 
-Needs Go 1.27, Docker and `make`.
+Needs Go 1.27.5, Docker Compose, `make`, `curl` and `jq`.
 
 ```sh
 cp .env.example .env
@@ -85,29 +90,28 @@ make worker    # terminal 2
 If your database was created before migration 005, see
 [Database migrations](docs/operations.md#database-migrations).
 
-Then create a workflow and run it:
+In a third terminal, create a workflow and run it:
 
 ```sh
-API=http://localhost:8081
+(
+  set -eu
+  API=http://localhost:8081
 
-curl -sS -X POST "$API/workflows" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"demo"}'
+  WORKFLOW_ID=$(curl -fsS -X POST "$API/workflows" \
+    -H 'Content-Type: application/json' \
+    -d '{"name":"demo"}' | jq -er '.id')
 
-WORKFLOW_ID=<id from workflow response>
+  curl -fsS -X POST "$API/workflows/$WORKFLOW_ID/tasks" \
+    -H 'Content-Type: application/json' \
+    -d '{"name":"hello","executor_type":"log","config":{"message":"hello from GoFlow"}}'
 
-curl -sS -X POST "$API/workflows/$WORKFLOW_ID/tasks" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"hello","executor_type":"log","config":{"message":"hello from GoFlow"}}'
+  RUN_ID=$(curl -fsS -X POST "$API/workflows/$WORKFLOW_ID/runs" \
+    -H 'Content-Type: application/json' \
+    -H 'Idempotency-Key: demo-run-1' \
+    -d '{"input":{"source":"readme"}}' | jq -er '.id')
 
-curl -sS -X POST "$API/workflows/$WORKFLOW_ID/runs" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: demo-run-1' \
-  -d '{"input":{"source":"readme"}}'
-
-RUN_ID=<id from workflow run response>
-
-curl -sS "$API/workflows/$WORKFLOW_ID/runs/$RUN_ID"
+  curl -fsS "$API/workflows/$WORKFLOW_ID/runs/$RUN_ID"
+)
 ```
 
 Run the tests:
@@ -119,7 +123,8 @@ make check
 Reproduce the results:
 
 ```sh
-scripts/local_failure.sh 250   # about 3 minutes
+scripts/local_failure.sh       # 100 tasks per scenario
+scripts/local_failure.sh 250   # 1,000 tasks per scenario
 scripts/local_benchmark.sh     # about 15 minutes
 ```
 
