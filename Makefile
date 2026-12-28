@@ -24,7 +24,7 @@ vet:
 check: fmt vet test
 
 hooks:
-	git config core.hooksPath .githooks
+	pre-commit install
 
 redis-up:
 	docker compose up -d redis

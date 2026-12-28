@@ -230,7 +230,8 @@ Run formatting, static analysis, and tests:
 make check
 ```
 
-Enable the pre-commit hook (`gofmt` and `go vet`) once per clone:
+Install [pre-commit](https://pre-commit.com), then enable the hooks once per
+clone:
 
 ```sh
 make hooks
