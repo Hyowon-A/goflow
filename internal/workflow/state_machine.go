@@ -120,10 +120,6 @@ var taskAttemptStateMachine = stateMachine[TaskAttemptStatus]{
 	},
 }
 
-func IsKnownWorkflowRunStatus(status WorkflowRunStatus) bool {
-	return workflowRunStateMachine.isKnown(status)
-}
-
 func IsTerminalWorkflowRunStatus(status WorkflowRunStatus) bool {
 	return workflowRunStateMachine.isTerminal(status)
 }
@@ -142,10 +138,6 @@ func IsTerminalTaskRunStatus(status TaskRunStatus) bool {
 
 func ValidateTaskRunTransition(from, to TaskRunStatus) error {
 	return taskRunStateMachine.validateTransition(from, to)
-}
-
-func IsKnownTaskAttemptStatus(status TaskAttemptStatus) bool {
-	return taskAttemptStateMachine.isKnown(status)
 }
 
 func IsTerminalTaskAttemptStatus(status TaskAttemptStatus) bool {
