@@ -35,7 +35,9 @@ func NewRedisStreamConsumer(config ConsumerConfig) (*RedisStreamConsumer, error)
 }
 
 func ensureRedisStreamConsumerGroup(ctx context.Context, client *redis.Client, config ConsumerConfig) error {
-	err := client.XGroupCreateMkStream(ctx, config.StreamName, config.GroupName, "$").Err()
+	// Start at 0 so tasks published before the first worker are delivered.
+	// An existing group keeps its position (BUSYGROUP).
+	err := client.XGroupCreateMkStream(ctx, config.StreamName, config.GroupName, "0").Err()
 	if err == nil {
 		return nil
 	}
@@ -59,7 +61,7 @@ func (c *RedisStreamConsumer) ReceiveTask(ctx context.Context) (ReceivedTaskMess
 		Group:    c.config.GroupName,
 		Consumer: c.config.ConsumerName,
 		Streams:  []string{c.config.StreamName, ">"},
-		Count:    int64(c.config.Count),
+		Count:    1, // ReceiveTask returns one message; reading more would strand the rest.
 		Block:    c.config.BlockTimeout,
 	}).Result()
 	if err != nil {

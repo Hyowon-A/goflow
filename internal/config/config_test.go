@@ -59,9 +59,6 @@ func TestLoadUsesDefaults(t *testing.T) {
 		t.Fatalf("expected default QueueBlockTimeout 1s, got %s", cfg.QueueBlockTimeout)
 	}
 
-	if cfg.QueueReadCount != 1 {
-		t.Fatalf("expected default QueueReadCount 1, got %d", cfg.QueueReadCount)
-	}
 	if cfg.WorkerLeaseDuration != 30*time.Second {
 		t.Fatalf("expected default WorkerLeaseDuration 30s, got %s", cfg.WorkerLeaseDuration)
 	}
@@ -89,7 +86,6 @@ func TestLoadUsesEnvironmentValues(t *testing.T) {
 	t.Setenv("WORKER_ID", "worker-test-1")
 	t.Setenv("QUEUE_CONSUMER_GROUP", "goflow-test-workers")
 	t.Setenv("QUEUE_BLOCK_TIMEOUT", "250ms")
-	t.Setenv("QUEUE_READ_COUNT", "3")
 	t.Setenv("WORKER_LEASE_DURATION", "45s")
 	t.Setenv("WORKER_HEARTBEAT_INTERVAL", "15s")
 	t.Setenv("WORKER_RECOVERY_INTERVAL", "20s")
@@ -132,9 +128,6 @@ func TestLoadUsesEnvironmentValues(t *testing.T) {
 		t.Fatalf("expected QueueBlockTimeout 250ms, got %s", cfg.QueueBlockTimeout)
 	}
 
-	if cfg.QueueReadCount != 3 {
-		t.Fatalf("expected QueueReadCount 3, got %d", cfg.QueueReadCount)
-	}
 	if cfg.WorkerLeaseDuration != 45*time.Second {
 		t.Fatalf("expected WorkerLeaseDuration 45s, got %s", cfg.WorkerLeaseDuration)
 	}
@@ -163,16 +156,6 @@ func TestLoadRejectsInvalidWorkerQueueSettings(t *testing.T) {
 			name: "invalid block timeout",
 			key:  "QUEUE_BLOCK_TIMEOUT",
 			val:  "not-a-duration",
-		},
-		{
-			name: "zero read count",
-			key:  "QUEUE_READ_COUNT",
-			val:  "0",
-		},
-		{
-			name: "invalid read count",
-			key:  "QUEUE_READ_COUNT",
-			val:  "not-a-number",
 		},
 		{
 			name: "invalid lease duration",

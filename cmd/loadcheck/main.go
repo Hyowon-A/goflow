@@ -68,7 +68,7 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 	if loadCfg.stream == "" {
-		loadCfg.stream = cfg.QueueStreamName + ":loadcheck"
+		loadCfg.stream = fmt.Sprintf("%s:loadcheck:%d", cfg.QueueStreamName, time.Now().UnixNano())
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), loadCfg.timeout)
@@ -223,7 +223,6 @@ func startWorkers(ctx context.Context, cfg config.Config, loadCfg loadConfig, re
 			GroupName:    groupName,
 			ConsumerName: fmt.Sprintf("%s-%d", cfg.WorkerID, i+1),
 			BlockTimeout: 200 * time.Millisecond,
-			Count:        1,
 		})
 		if err != nil {
 			for _, consumer := range consumers {

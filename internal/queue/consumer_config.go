@@ -15,7 +15,6 @@ type ConsumerConfig struct {
 	GroupName    string
 	ConsumerName string
 	BlockTimeout time.Duration
-	Count        uint
 }
 
 func DefaultConsumerConfig() ConsumerConfig {
@@ -27,7 +26,6 @@ func DefaultConsumerConfig() ConsumerConfig {
 		GroupName:    "goflow-workers",
 		ConsumerName: fmt.Sprintf("worker-%d", atomic.AddUint64(&defaultConsumerNameCounter, 1)),
 		BlockTimeout: time.Second,
-		Count:        1,
 	}
 }
 
@@ -45,9 +43,6 @@ func (c ConsumerConfig) Validate() error {
 		return ErrInvalidConfig
 	}
 	if c.BlockTimeout <= 0 {
-		return ErrInvalidConfig
-	}
-	if c.Count == 0 {
 		return ErrInvalidConfig
 	}
 

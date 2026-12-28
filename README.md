@@ -288,7 +288,6 @@ values can be provided through `.env`.
 | `WORKER_ID` | No | Generated | Worker consumer name used for Redis consumer groups and task-run claims. |
 | `QUEUE_CONSUMER_GROUP` | No | `goflow-workers` | Redis consumer group used by workers. |
 | `QUEUE_BLOCK_TIMEOUT` | No | `1s` | Blocking read timeout for worker Redis reads. |
-| `QUEUE_READ_COUNT` | No | `1` | Maximum messages read per worker Redis read. |
 | `WORKER_LEASE_DURATION` | No | `30s` | Time a worker owns a claimed task before it is recoverable. |
 | `WORKER_HEARTBEAT_INTERVAL` | No | `10s` | Interval for extending active task-run leases. Must be shorter than `WORKER_LEASE_DURATION`. |
 | `WORKER_RECOVERY_INTERVAL` | No | `30s` | Interval for recovering expired task-run leases. |

@@ -256,3 +256,87 @@ func redisPendingCount(t *testing.T, addr, streamName, groupName string) int64 {
 	}
 	return count
 }
+
+func newTestStream(t *testing.T) (*RedisStreamPublisher, ConsumerConfig) {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.StreamName = fmt.Sprintf("goflow:consumer-test:%d", time.Now().UnixNano())
+	skipIfRedisUnavailable(t, cfg.Addr)
+	publisher, err := NewRedisStreamPublisher(cfg)
+	if err != nil {
+		t.Fatalf("create publisher: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = publisher.Close()
+		_, _ = redisCommand(cfg.Addr, "DEL", cfg.StreamName)
+	})
+	consumerCfg := DefaultConsumerConfig()
+	consumerCfg.StreamName = cfg.StreamName
+	consumerCfg.BlockTimeout = 20 * time.Millisecond
+	return publisher, consumerCfg
+}
+
+func newTestConsumer(t *testing.T, cfg ConsumerConfig) *RedisStreamConsumer {
+	t.Helper()
+	consumer, err := NewRedisStreamConsumer(cfg)
+	if err != nil {
+		t.Fatalf("create consumer: %v", err)
+	}
+	t.Cleanup(func() { _ = consumer.Close() })
+	return consumer
+}
+
+func publishTestTask(t *testing.T, publisher *RedisStreamPublisher, taskRunID string) string {
+	t.Helper()
+	id, err := publisher.PublishTask(context.Background(), TaskMessage{
+		WorkflowID: "workflow-id", WorkflowRunID: "workflow-run-id", TaskID: "task-id", TaskRunID: taskRunID,
+	})
+	if err != nil {
+		t.Fatalf("publish task: %v", err)
+	}
+	return id
+}
+
+func TestRedisStreamConsumerReceivesMessagesPublishedBeforeFirstWorker(t *testing.T) {
+	publisher, cfg := newTestStream(t)
+	want := publishTestTask(t, publisher, "published-first")
+
+	received, err := newTestConsumer(t, cfg).ReceiveTask(context.Background())
+	if err != nil {
+		t.Fatalf("receive message published before the group existed: %v", err)
+	}
+	if received.MessageID != want {
+		t.Fatalf("expected message %q, got %q", want, received.MessageID)
+	}
+}
+
+func TestRedisStreamConsumerRestartKeepsGroupPosition(t *testing.T) {
+	publisher, cfg := newTestStream(t)
+	publishTestTask(t, publisher, "already-handled")
+	first := newTestConsumer(t, cfg)
+	received, err := first.ReceiveTask(context.Background())
+	if err != nil {
+		t.Fatalf("receive first message: %v", err)
+	}
+	if err := first.AckTask(context.Background(), received.MessageID); err != nil {
+		t.Fatalf("ack first message: %v", err)
+	}
+
+	if _, err := newTestConsumer(t, cfg).ReceiveTask(context.Background()); !errors.Is(err, ErrNoMessage) {
+		t.Fatalf("expected restart not to replay acknowledged messages, got %v", err)
+	}
+}
+
+func TestRedisStreamConsumerReadsOneMessageAtATime(t *testing.T) {
+	publisher, cfg := newTestStream(t)
+	consumer := newTestConsumer(t, cfg)
+	publishTestTask(t, publisher, "one")
+	publishTestTask(t, publisher, "two")
+
+	if _, err := consumer.ReceiveTask(context.Background()); err != nil {
+		t.Fatalf("receive first message: %v", err)
+	}
+	if pending := redisPendingCount(t, cfg.Addr, cfg.StreamName, cfg.GroupName); pending != 1 {
+		t.Fatalf("expected only the returned message to be pending, got %d", pending)
+	}
+}

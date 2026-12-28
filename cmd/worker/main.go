@@ -54,7 +54,6 @@ func run() error {
 		GroupName:    cfg.QueueConsumerGroup,
 		ConsumerName: cfg.WorkerID,
 		BlockTimeout: cfg.QueueBlockTimeout,
-		Count:        uint(cfg.QueueReadCount),
 	}
 
 	redisConsumer, err := queue.NewRedisStreamConsumer(consumerCfg)
