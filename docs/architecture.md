@@ -416,24 +416,6 @@ Other workers take over messages idle for longer than `WORKER_LEASE_DURATION` wi
 
 Manual dead-letter replay remains future work.
 
-### Task Execution Flow
-
-How a worker handles one task, including duplicates and retries:
-
-```mermaid
-flowchart TD
-    Queue["Queue the task and insert its outbox event<br/>(one PostgreSQL transaction)"] --> Publish[Publish the event to Redis]
-    Publish --> Receive[A worker receives the message]
-    Receive --> Claim{"Claim in PostgreSQL:<br/>queued to running"}
-    Claim -->|claimed| Execute[Execute and renew the lease]
-    Claim -->|already running or finished| Ack
-    Execute --> Save[Save the result]
-    Save -->|retryable failure| Retry[Wait, then queue again]
-    Retry --> Queue
-    Save -->|completed| Next[Queue tasks that are now ready,<br/>or finish the workflow run]
-    Next --> Ack[Acknowledge the message]
-```
-
 ## DAG Scheduling
 
 The scheduler is a small coordinator between PostgreSQL workflow state and the
