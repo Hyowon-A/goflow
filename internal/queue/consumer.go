@@ -10,5 +10,6 @@ type TaskConsumer interface {
 
 type ReceivedTaskMessage struct {
 	MessageID string
+	Reclaimed bool // Taken over from another consumer.
 	TaskMessage
 }

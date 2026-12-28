@@ -340,3 +340,66 @@ func TestRedisStreamConsumerReadsOneMessageAtATime(t *testing.T) {
 		t.Fatalf("expected only the returned message to be pending, got %d", pending)
 	}
 }
+
+func TestRedisStreamConsumerReclaimsAbandonedMessages(t *testing.T) {
+	publisher, cfg := newTestStream(t)
+	want := map[string]bool{}
+	dead := cfg
+	dead.ConsumerName = "dead-worker"
+	deadConsumer := newTestConsumer(t, dead)
+	for i := 0; i < 15; i++ { // More than one XAUTOCLAIM scan, so the cursor matters.
+		want[publishTestTask(t, publisher, fmt.Sprintf("task-%d", i))] = true
+		if _, err := deadConsumer.ReceiveTask(context.Background()); err != nil {
+			t.Fatalf("receive as dead worker: %v", err)
+		}
+	}
+
+	cfg.ReclaimIdle = 300 * time.Millisecond
+	survivor := newTestConsumer(t, cfg)
+	if _, err := survivor.ReceiveTask(context.Background()); !errors.Is(err, ErrNoMessage) {
+		t.Fatalf("expected recently delivered messages to stay with their owner, got %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(want) > 0 && time.Now().Before(deadline) {
+		received, err := survivor.ReceiveTask(context.Background())
+		if errors.Is(err, ErrNoMessage) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("reclaim message: %v", err)
+		}
+		if !received.Reclaimed || !want[received.MessageID] {
+			t.Fatalf("unexpected reclaimed message %#v", received)
+		}
+		delete(want, received.MessageID)
+		if err := survivor.AckTask(context.Background(), received.MessageID); err != nil {
+			t.Fatalf("ack reclaimed message: %v", err)
+		}
+	}
+	if len(want) != 0 || redisPendingCount(t, cfg.Addr, cfg.StreamName, cfg.GroupName) != 0 {
+		t.Fatalf("expected every abandoned message to be reclaimed, %d left", len(want))
+	}
+}
+
+func TestRedisStreamConsumerDropsMalformedButKeepsUnknownVersions(t *testing.T) {
+	_, cfg := newTestStream(t)
+	consumer := newTestConsumer(t, cfg)
+	if _, err := redisCommand(cfg.Addr, "XADD", cfg.StreamName, "*", "garbage", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consumer.ReceiveTask(context.Background()); !errors.Is(err, ErrInvalidTaskMessage) {
+		t.Fatalf("expected ErrInvalidTaskMessage, got %v", err)
+	}
+	if pending := redisPendingCount(t, cfg.Addr, cfg.StreamName, cfg.GroupName); pending != 0 {
+		t.Fatalf("expected malformed message to be dropped, got %d pending", pending)
+	}
+	if _, err := redisCommand(cfg.Addr, "XADD", cfg.StreamName, "*", "schema_version", "999"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consumer.ReceiveTask(context.Background()); !errors.Is(err, ErrUnsupportedMessageVersion) {
+		t.Fatalf("expected ErrUnsupportedMessageVersion, got %v", err)
+	}
+	if pending := redisPendingCount(t, cfg.Addr, cfg.StreamName, cfg.GroupName); pending != 1 {
+		t.Fatalf("expected unknown version to stay pending, got %d", pending)
+	}
+}

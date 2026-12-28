@@ -64,6 +64,8 @@ func runWorker(ctx context.Context, cfg config.Config, executors worker.Executor
 		GroupName:    cfg.QueueConsumerGroup,
 		ConsumerName: cfg.WorkerID,
 		BlockTimeout: cfg.QueueBlockTimeout,
+		// A live worker may still hold the task, so PostgreSQL decides who runs it.
+		ReclaimIdle: cfg.WorkerLeaseDuration,
 	})
 	if err != nil {
 		return err

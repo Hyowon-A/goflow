@@ -15,6 +15,9 @@ type ConsumerConfig struct {
 	GroupName    string
 	ConsumerName string
 	BlockTimeout time.Duration
+	// ReclaimIdle is how long another consumer's message must sit unacknowledged
+	// before this one takes it over. Zero disables reclaiming.
+	ReclaimIdle time.Duration
 }
 
 func DefaultConsumerConfig() ConsumerConfig {
@@ -42,7 +45,7 @@ func (c ConsumerConfig) Validate() error {
 	if strings.TrimSpace(c.ConsumerName) == "" {
 		return ErrInvalidConfig
 	}
-	if c.BlockTimeout <= 0 {
+	if c.BlockTimeout <= 0 || c.ReclaimIdle < 0 {
 		return ErrInvalidConfig
 	}
 

@@ -19,6 +19,8 @@ func TestDefinitionsMatchDay15Contract(t *testing.T) {
 		{Name: "goflow_worker_lease_recoveries_total", Type: Counter},
 		{Name: "goflow_worker_late_completions_rejected_total", Type: Counter},
 		{Name: "goflow_worker_messages_acknowledged_total", Type: Counter},
+		{Name: "goflow_worker_messages_reclaimed_total", Type: Counter},
+		{Name: "goflow_worker_duplicate_messages_total", Type: Counter},
 		{Name: "goflow_worker_messages_left_pending_total", Type: Counter},
 		{Name: "goflow_outbox_pending", Type: Gauge},
 		{Name: "goflow_task_runs_running", Type: Gauge},

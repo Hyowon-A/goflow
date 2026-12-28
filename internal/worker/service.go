@@ -99,6 +99,10 @@ func (s *Service) ProcessOne(ctx context.Context) error {
 		return err
 	}
 
+	if message.Reclaimed {
+		s.incMetric("goflow_worker_messages_reclaimed_total")
+	}
+
 	_, err = s.claimer.ClaimTaskRun(ctx, workflow.ClaimTaskRunInput{
 		TaskRunID:     message.TaskRunID,
 		WorkerID:      s.config.WorkerID,
@@ -283,6 +287,7 @@ func (s *Service) handleUnclaimableTaskRun(ctx context.Context, message queue.Re
 			slog.String("status", string(status)),
 			slog.String("reason", "not_claimable"),
 		)
+		s.incMetric("goflow_worker_duplicate_messages_total")
 		return s.ackTask(ctx, message.MessageID)
 	default:
 		return workflow.ErrTaskRunNotClaimable

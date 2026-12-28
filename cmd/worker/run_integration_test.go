@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,7 +116,8 @@ func (h *workerHarness) start(executors map[string]worker.Executor) {
 	h.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runWorker(ctx, h.cfg, worker.NewExecutorRegistry(executors)) }()
+	cfg := h.cfg
+	go func() { done <- runWorker(ctx, cfg, worker.NewExecutorRegistry(executors)) }()
 	h.t.Cleanup(func() {
 		cancel()
 		select {
@@ -214,4 +216,54 @@ func TestWorkerSchedulesWhileTaskIsRunning(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("retry was not published while the worker was busy")
+}
+
+func (h *workerHarness) shortLease() {
+	h.cfg.WorkerLeaseDuration = 300 * time.Millisecond
+	h.cfg.WorkerHeartbeatInterval = 50 * time.Millisecond
+}
+
+func TestWorkerTakesOverMessageFromWorkerThatDiedBeforeClaiming(t *testing.T) {
+	h := newWorkerHarness(t)
+	h.shortLease()
+	runID := h.submit("ok", 0)
+	dead, err := queue.NewRedisStreamConsumer(queue.ConsumerConfig{
+		Addr: h.cfg.RedisAddr, StreamName: h.cfg.QueueStreamName, GroupName: h.cfg.QueueConsumerGroup,
+		ConsumerName: "dead-worker", BlockTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dead.ReceiveTask(context.Background()); err != nil {
+		t.Fatalf("receive as dead worker: %v", err)
+	}
+	_ = dead.Close()
+
+	h.start(map[string]worker.Executor{"ok": executorFunc(func(context.Context, worker.ExecutionInput) (worker.ExecutionResult, error) {
+		return worker.ExecutionResult{}, nil
+	})})
+	h.waitFor(runID, "completed", "completed", 1)
+}
+
+func TestReclaimedMessageDoesNotRerunTaskWithLiveLease(t *testing.T) {
+	h := newWorkerHarness(t)
+	h.shortLease()
+	var calls atomic.Int32
+	executors := map[string]worker.Executor{"long": executorFunc(func(ctx context.Context, _ worker.ExecutionInput) (worker.ExecutionResult, error) {
+		calls.Add(1)
+		select {
+		case <-time.After(1200 * time.Millisecond): // Several reclaim intervals.
+			return worker.ExecutionResult{}, nil
+		case <-ctx.Done():
+			return worker.ExecutionResult{}, ctx.Err()
+		}
+	})}
+	runID := h.submit("long", 3)
+	h.start(executors)
+	h.cfg.WorkerID += "-second"
+	h.start(executors)
+	h.waitFor(runID, "completed", "completed", 1)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected one execution, got %d", got)
+	}
 }

@@ -29,6 +29,8 @@ var Definitions = []Definition{
 	{Name: "goflow_worker_lease_recoveries_total", Type: Counter, Help: "Expired task-run leases recovered."},
 	{Name: "goflow_worker_late_completions_rejected_total", Type: Counter, Help: "Late worker completions rejected."},
 	{Name: "goflow_worker_messages_acknowledged_total", Type: Counter, Help: "Redis task messages acknowledged by workers."},
+	{Name: "goflow_worker_messages_reclaimed_total", Type: Counter, Help: "Redis task messages taken over from another consumer."},
+	{Name: "goflow_worker_duplicate_messages_total", Type: Counter, Help: "Redis task messages acknowledged without running the task."},
 	{Name: "goflow_worker_messages_left_pending_total", Type: Counter, Help: "Redis task messages intentionally left pending."},
 	{Name: "goflow_outbox_pending", Type: Gauge, Help: "Pending task outbox events."},
 	{Name: "goflow_task_runs_running", Type: Gauge, Help: "Task runs currently running."},
