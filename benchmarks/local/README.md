@@ -9,13 +9,7 @@ Keep this directory small:
 - Do not commit raw logs, secrets, private document text or generated answers
   from private material.
 
-Planned result files live under `results/`.
-
-Run the baseline:
-
-```sh
-scripts/local_baseline.sh
-```
+Result files live under `results/`.
 
 Run the scaling matrix:
 
@@ -23,8 +17,8 @@ Run the scaling matrix:
 scripts/local_scaling.sh
 ```
 
-Both scripts start PostgreSQL and Redis with Docker Compose, then stop them on
-exit. The scaling script runs worker counts `1`, `3` and `5` for loadcheck and
+The script starts PostgreSQL and Redis with Docker Compose, then stops them on
+exit. It runs worker counts `1`, `3` and `5` for loadcheck and
 Recallify fake mode.
 
 Latest scaling results:

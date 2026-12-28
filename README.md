@@ -36,7 +36,7 @@ maintaining durable workflow state and supporting reliable failure recovery.
 - Local Prometheus and Grafana dashboard provisioning
 - Local load-check command for a repeatable `A -> B, C -> D` workflow
 - Recallify workflow demo with deterministic and real-backend generation modes
-- Local baseline and scaling benchmark scripts with committed JSON summaries
+- Local scaling benchmark script with committed JSON summaries
 - Evidence-based incident report CLI for workflow runs
 - Operations checks for Redis outages, stopped workers, duplicates and retry
   exhaustion
@@ -247,16 +247,15 @@ Run the deterministic Recallify workflow:
 go run ./cmd/recallify -runs 2 -workers 2 -timeout 90s
 ```
 
-Run local benchmark scripts:
+Run the local scaling benchmark:
 
 ```sh
-scripts/local_baseline.sh
 scripts/local_scaling.sh
 ```
 
-The scripts start PostgreSQL and Redis with Docker Compose, run loadcheck and
-Recallify fake-mode workloads, write JSON summaries under
-`benchmarks/local/results/`, then stop those services. Current local results
+The script starts PostgreSQL and Redis with Docker Compose, runs loadcheck and
+Recallify fake-mode workloads, writes JSON summaries under
+`benchmarks/local/results/`, then stops those services. Current local results
 are summarized in [Local benchmarks](benchmarks/local/README.md).
 
 Inspect a workflow run using PostgreSQL evidence plus optional Redis and API

@@ -30,7 +30,6 @@ type loadConfig struct {
 	stream             string
 	failureProbability float64
 	jsonOutput         bool
-	output             string
 	tag                string
 }
 
@@ -120,21 +119,10 @@ func run(args []string, out io.Writer) error {
 
 	cancel()
 	wg.Wait()
-	if err != nil {
-		_ = renderSummary(out, summary, loadCfg.jsonOutput)
-		_ = writeSummaryOutput(loadCfg.output, summary)
-		return err
+	if err == nil {
+		err = checkInvariants(summary, loadCfg.runs)
 	}
-	if err := checkInvariants(summary, loadCfg.runs); err != nil {
-		_ = renderSummary(out, summary, loadCfg.jsonOutput)
-		_ = writeSummaryOutput(loadCfg.output, summary)
-		return err
-	}
-
-	if err := renderSummary(out, summary, loadCfg.jsonOutput); err != nil {
-		return err
-	}
-	return writeSummaryOutput(loadCfg.output, summary)
+	return errors.Join(err, renderSummary(out, summary, loadCfg.jsonOutput))
 }
 
 func parseFlags(args []string) (loadConfig, error) {
@@ -148,7 +136,6 @@ func parseFlags(args []string) (loadConfig, error) {
 	flags.StringVar(&cfg.stream, "stream", "", "Redis stream override")
 	flags.Float64Var(&cfg.failureProbability, "failure-probability", 0.2, "random_fail task failure probability")
 	flags.BoolVar(&cfg.jsonOutput, "json", false, "print JSON summary")
-	flags.StringVar(&cfg.output, "output", "", "write summary JSON to file")
 	flags.StringVar(&cfg.tag, "tag", "", "benchmark tag")
 
 	if err := flags.Parse(args); err != nil {
@@ -432,19 +419,4 @@ func renderSummary(w io.Writer, summary loadSummary, jsonOutput bool) error {
 		summary.Elapsed.Round(time.Millisecond),
 	)
 	return err
-}
-
-func writeSummaryOutput(path string, summary loadSummary) error {
-	if path == "" {
-		return nil
-	}
-	data, err := json.MarshalIndent(summary, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("write summary output %s: %w", path, err)
-	}
-	return nil
 }

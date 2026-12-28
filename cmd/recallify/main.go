@@ -46,7 +46,6 @@ type recallifyConfig struct {
 	recallifyURL string
 	fixture      string
 	jsonOutput   bool
-	output       string
 	tag          string
 }
 
@@ -83,9 +82,6 @@ func run(args []string, out io.Writer) error {
 		recallifyCfg.stream = cfg.QueueStreamName + ":recallify"
 	}
 	generationMode := "recallify_backend"
-	if strings.TrimSpace(recallifyCfg.recallifyURL) == "" {
-		generationMode = "fake"
-	}
 
 	fixtureText, err := loadRecallifyFixture(recallifyCfg.fixture)
 	if err != nil {
@@ -116,7 +112,8 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 	defer publisher.Close()
-	if recallifyCfg.recallifyURL == "" {
+	if strings.TrimSpace(recallifyCfg.recallifyURL) == "" {
+		generationMode = "fake"
 		server := startFakeRecallifyServer()
 		defer server.Close()
 		recallifyCfg.recallifyURL = server.URL
@@ -158,23 +155,10 @@ func run(args []string, out io.Writer) error {
 	summary.WorkersRequested = recallifyCfg.workers
 	summary.GenerationMode = generationMode
 	summary.Fixture = filepath.Base(recallifyCfg.fixture)
-	if summary.Fixture == "" {
-		summary.Fixture = filepath.Base(defaultRecallifyFixturePath)
+	if err == nil {
+		err = checkRecallifyInvariants(summary, recallifyCfg.runs)
 	}
-	if err != nil {
-		_ = renderRecallifySummary(out, summary, recallifyCfg.jsonOutput)
-		_ = writeRecallifySummaryOutput(recallifyCfg.output, summary)
-		return err
-	}
-	if err := checkRecallifyInvariants(summary, recallifyCfg.runs); err != nil {
-		_ = renderRecallifySummary(out, summary, recallifyCfg.jsonOutput)
-		_ = writeRecallifySummaryOutput(recallifyCfg.output, summary)
-		return err
-	}
-	if err := renderRecallifySummary(out, summary, recallifyCfg.jsonOutput); err != nil {
-		return err
-	}
-	return writeRecallifySummaryOutput(recallifyCfg.output, summary)
+	return errors.Join(err, renderRecallifySummary(out, summary, recallifyCfg.jsonOutput))
 }
 
 func parseFlags(args []string) (recallifyConfig, error) {
@@ -187,9 +171,8 @@ func parseFlags(args []string) (recallifyConfig, error) {
 	flags.DurationVar(&recallifyCfg.timeout, "timeout", 90*time.Second, "maximum time to wait")
 	flags.StringVar(&recallifyCfg.stream, "stream", "", "Redis stream override")
 	flags.StringVar(&recallifyCfg.recallifyURL, "recallify-url", "", "Recallify backend URL; empty uses deterministic fake generation")
-	flags.StringVar(&recallifyCfg.fixture, "fixture", "", "path to a text fixture")
+	flags.StringVar(&recallifyCfg.fixture, "fixture", defaultRecallifyFixturePath, "path to a text fixture")
 	flags.BoolVar(&recallifyCfg.jsonOutput, "json", false, "print JSON summary")
-	flags.StringVar(&recallifyCfg.output, "output", "", "write summary JSON to file")
 	flags.StringVar(&recallifyCfg.tag, "tag", "", "benchmark tag")
 
 	if err := flags.Parse(args); err != nil {
@@ -208,9 +191,6 @@ func parseFlags(args []string) (recallifyConfig, error) {
 }
 
 func loadRecallifyFixture(path string) (string, error) {
-	if path == "" {
-		path = defaultRecallifyFixturePath
-	}
 	data, err := os.ReadFile(path)
 	if err != nil && path == defaultRecallifyFixturePath {
 		data, err = os.ReadFile(filepath.Join("..", "..", path))

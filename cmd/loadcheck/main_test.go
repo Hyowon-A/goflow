@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,42 +67,6 @@ func TestRenderJSONSummary(t *testing.T) {
 	}
 	if got["tag"] != "baseline" || got["runs_requested"] != float64(5) || got["p95_workflow_duration"] != float64(1800*time.Millisecond) {
 		t.Fatalf("unexpected JSON summary: %#v", got)
-	}
-}
-
-func TestWriteSummaryOutput(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "summary.json")
-	summary := loadSummary{
-		Tag:                 "file",
-		RunsRequested:       1,
-		WorkersRequested:    1,
-		P50WorkflowDuration: time.Second,
-		P95WorkflowDuration: time.Second,
-		Elapsed:             time.Second,
-	}
-
-	if err := writeSummaryOutput(path, summary); err != nil {
-		t.Fatalf("write summary output: %v", err)
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read summary output: %v", err)
-	}
-	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("output JSON is invalid: %v\n%s", err, string(data))
-	}
-	if got["tag"] != "file" {
-		t.Fatalf("unexpected output JSON: %#v", got)
-	}
-}
-
-func TestWriteSummaryOutputRejectsMissingDirectory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing", "summary.json")
-	err := writeSummaryOutput(path, loadSummary{})
-	if err == nil || !strings.Contains(err.Error(), "write summary output") {
-		t.Fatalf("expected clear write error, got %v", err)
 	}
 }
 
@@ -189,12 +151,12 @@ func TestParseFlagsRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestParseFlagsAcceptsBenchmarkOutputFlags(t *testing.T) {
-	cfg, err := parseFlags([]string{"-json", "-output", "out.json", "-tag", "baseline", "-failure-probability", "0"})
+func TestParseFlagsAcceptsBenchmarkFlags(t *testing.T) {
+	cfg, err := parseFlags([]string{"-json", "-tag", "baseline", "-failure-probability", "0"})
 	if err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
-	if !cfg.jsonOutput || cfg.output != "out.json" || cfg.tag != "baseline" || cfg.failureProbability != 0 {
+	if !cfg.jsonOutput || cfg.tag != "baseline" || cfg.failureProbability != 0 {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 }

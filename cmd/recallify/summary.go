@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"sort"
 	"time"
 
@@ -252,19 +251,4 @@ elapsed: %s
 		summary.Elapsed.Round(time.Millisecond),
 	)
 	return err
-}
-
-func writeRecallifySummaryOutput(path string, summary recallifySummary) error {
-	if path == "" {
-		return nil
-	}
-	data, err := json.MarshalIndent(summary, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("write recallify summary output %s: %w", path, err)
-	}
-	return nil
 }
