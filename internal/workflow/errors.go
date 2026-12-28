@@ -23,6 +23,7 @@ var (
 	ErrTaskAttemptNotFound       = errors.New("task_attempt_not_found")
 	ErrTaskRunExecutionNotFound  = errors.New("task_run_execution_not_found")
 	ErrTaskOutboxEventNotFound   = errors.New("task_outbox_event_not_found")
+	ErrTaskOutboxClaimLost       = errors.New("task_outbox_claim_lost")
 	ErrIdempotencyConflict       = errors.New("idempotency_conflict")
 	ErrTaskRunLeaseNotExtensible = errors.New("task_run_lease_not_extensible")
 	ErrTaskAttemptNotCompletable = errors.New("task_attempt_not_completable")

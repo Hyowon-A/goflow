@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hyowon-A/goflow/internal/queue"
 	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/google/uuid"
@@ -159,4 +160,92 @@ func assertSchedulerOutboxPublishedCount(t *testing.T, pool *pgxpool.Pool, workf
 	if got != want {
 		t.Fatalf("expected %d published outbox events, got %d", want, got)
 	}
+}
+
+type publisherFunc func(context.Context, queue.TaskMessage) (string, error)
+
+func (f publisherFunc) PublishTask(ctx context.Context, message queue.TaskMessage) (string, error) {
+	return f(ctx, message)
+}
+
+func TestOutboxDispatcherRecordsResultWhenShutdownInterruptsPublish(t *testing.T) {
+	for name, tt := range map[string]struct {
+		id         string
+		publishErr error
+		wantStatus string
+	}{
+		"published before shutdown":  {id: "1-0", wantStatus: "published"},
+		"publish failed by shutdown": {publishErr: context.Canceled, wantStatus: "pending"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := schedulerOutboxTestPool(t)
+			fixture := seedSchedulerOutboxRoots(t, pool, 1)
+			repo := workflow.NewPostgresRepository(pool)
+			if _, err := repo.QueueRunnableTaskRuns(context.Background(), fixture.workflowRunID); err != nil {
+				t.Fatalf("queue runnable task runs: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			dispatcher := NewOutboxDispatcher(repo, publisherFunc(func(context.Context, queue.TaskMessage) (string, error) {
+				cancel()
+				return tt.id, tt.publishErr
+			}))
+			if err := dispatcher.DispatchPendingTaskOutboxEvents(ctx); err != nil {
+				t.Fatalf("dispatch during shutdown: %v", err)
+			}
+			assertSchedulerOutboxStatusCount(t, pool, fixture.workflowRunID, tt.wantStatus, 1)
+		})
+	}
+}
+
+func TestOutboxDispatcherRepublishesAfterCrashBetweenPublishAndRecord(t *testing.T) {
+	pool := schedulerOutboxTestPool(t)
+	ctx := context.Background()
+	fixture := seedSchedulerOutboxRoots(t, pool, 1)
+	repo := workflow.NewPostgresRepository(pool)
+	if _, err := repo.QueueRunnableTaskRuns(ctx, fixture.workflowRunID); err != nil {
+		t.Fatalf("queue runnable task runs: %v", err)
+	}
+	publisher := &fakePublisher{}
+	events, err := repo.ClaimPendingTaskOutboxEvents(ctx)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("claim outbox event: %#v, %v", events, err)
+	}
+	// First dispatcher publishes, then dies before recording it.
+	_, _ = publisher.PublishTask(ctx, queue.TaskMessage{TaskRunID: events[0].TaskRunID})
+	if _, err := pool.Exec(ctx, `UPDATE task_outbox_events SET lease_expires_at = now() WHERE id = $1`, events[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewOutboxDispatcher(repo, publisher).DispatchPendingTaskOutboxEvents(ctx); err != nil {
+		t.Fatalf("dispatch after lease expiry: %v", err)
+	}
+	if len(publisher.messages) != 2 || publisher.messages[0].TaskRunID != publisher.messages[1].TaskRunID {
+		t.Fatalf("expected one duplicate publish for the same task run, got %#v", publisher.messages)
+	}
+	assertSchedulerOutboxPublishedCount(t, pool, fixture.workflowRunID, 1)
+}
+
+func TestOutboxDispatcherContinuesAfterLosingAClaim(t *testing.T) {
+	pool := schedulerOutboxTestPool(t)
+	ctx := context.Background()
+	fixture := seedSchedulerOutboxRoots(t, pool, 2)
+	repo := workflow.NewPostgresRepository(pool)
+	if _, err := repo.QueueRunnableTaskRuns(ctx, fixture.workflowRunID); err != nil {
+		t.Fatalf("queue runnable task runs: %v", err)
+	}
+	stolen := false
+	dispatcher := NewOutboxDispatcher(repo, publisherFunc(func(_ context.Context, message queue.TaskMessage) (string, error) {
+		if !stolen {
+			stolen = true
+			if _, err := pool.Exec(ctx, `UPDATE task_outbox_events SET claim_token = gen_random_uuid() WHERE task_run_id = $1`, message.TaskRunID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return "1-0", nil
+	}))
+	if err := dispatcher.DispatchPendingTaskOutboxEvents(ctx); err != nil {
+		t.Fatalf("dispatch with one lost claim: %v", err)
+	}
+	assertSchedulerOutboxStatusCount(t, pool, fixture.workflowRunID, "publishing", 1)
+	assertSchedulerOutboxPublishedCount(t, pool, fixture.workflowRunID, 1)
 }
