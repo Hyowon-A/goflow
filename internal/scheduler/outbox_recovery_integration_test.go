@@ -8,17 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hyowon-A/goflow/internal/database"
+	"github.com/Hyowon-A/goflow/internal/queue"
+	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-const (
-	defaultSchedulerOutboxTestDatabaseURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disable"
-	schedulerOutboxMigrationPath          = "../../migrations/001_initial_schema.up.sql"
-	schedulerOutboxIdempotencyPath        = "../../migrations/002_workflow_run_idempotency.up.sql"
-	schedulerOutboxTablePath              = "../../migrations/003_task_outbox_events.up.sql"
 )
 
 var (
@@ -73,104 +67,12 @@ func schedulerOutboxTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	schedulerOutboxPoolOnce.Do(func() {
-		schedulerOutboxShared, schedulerOutboxPoolErr = setupSchedulerOutboxTestDatabase(context.Background())
+		schedulerOutboxShared, schedulerOutboxPoolErr = testdb.Open(context.Background(), "scheduler")
 	})
 	if schedulerOutboxPoolErr != nil {
 		t.Skipf("postgres not available for Day 11 outbox recovery tests (run `make postgres-up`): %v", schedulerOutboxPoolErr)
 	}
 	return schedulerOutboxShared
-}
-
-func setupSchedulerOutboxTestDatabase(ctx context.Context) (*pgxpool.Pool, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = defaultSchedulerOutboxTestDatabaseURL
-	}
-
-	pool, err := database.Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureSchedulerOutboxSchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return pool, nil
-}
-
-func ensureSchedulerOutboxSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	var workflowsExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = 'workflows'
-		)
-	`).Scan(&workflowsExists); err != nil {
-		return err
-	}
-	if !workflowsExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxMigrationPath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	var idempotencyExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public'
-				AND table_name = 'workflow_runs'
-				AND column_name = 'idempotency_key'
-		)
-	`).Scan(&idempotencyExists); err != nil {
-		return err
-	}
-	if !idempotencyExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxIdempotencyPath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	var outboxExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public'
-				AND table_name = 'task_outbox_events'
-		)
-	`).Scan(&outboxExists); err != nil {
-		return err
-	}
-	if !outboxExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxTablePath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	_, err := pool.Exec(ctx, `
-		ALTER TABLE task_outbox_events
-			DROP CONSTRAINT IF EXISTS chk_task_outbox_events_status;
-		ALTER TABLE task_outbox_events
-			ADD CONSTRAINT chk_task_outbox_events_status
-			CHECK (status IN ('pending', 'publishing', 'published'));
-		DROP INDEX IF EXISTS uq_task_outbox_events_unpublished_task_run;
-		CREATE UNIQUE INDEX uq_task_outbox_events_unpublished_task_run
-			ON task_outbox_events (task_run_id, event_type)
-			WHERE status <> 'published';
-	`)
-	return err
 }
 
 type schedulerOutboxFixture struct {
@@ -258,4 +160,92 @@ func assertSchedulerOutboxPublishedCount(t *testing.T, pool *pgxpool.Pool, workf
 	if got != want {
 		t.Fatalf("expected %d published outbox events, got %d", want, got)
 	}
+}
+
+type publisherFunc func(context.Context, queue.TaskMessage) (string, error)
+
+func (f publisherFunc) PublishTask(ctx context.Context, message queue.TaskMessage) (string, error) {
+	return f(ctx, message)
+}
+
+func TestOutboxDispatcherRecordsResultWhenShutdownInterruptsPublish(t *testing.T) {
+	for name, tt := range map[string]struct {
+		id         string
+		publishErr error
+		wantStatus string
+	}{
+		"published before shutdown":  {id: "1-0", wantStatus: "published"},
+		"publish failed by shutdown": {publishErr: context.Canceled, wantStatus: "pending"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := schedulerOutboxTestPool(t)
+			fixture := seedSchedulerOutboxRoots(t, pool, 1)
+			repo := workflow.NewPostgresRepository(pool)
+			if _, err := repo.QueueRunnableTaskRuns(context.Background(), fixture.workflowRunID); err != nil {
+				t.Fatalf("queue runnable task runs: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			dispatcher := NewOutboxDispatcher(repo, publisherFunc(func(context.Context, queue.TaskMessage) (string, error) {
+				cancel()
+				return tt.id, tt.publishErr
+			}))
+			if err := dispatcher.DispatchPendingTaskOutboxEvents(ctx); err != nil {
+				t.Fatalf("dispatch during shutdown: %v", err)
+			}
+			assertSchedulerOutboxStatusCount(t, pool, fixture.workflowRunID, tt.wantStatus, 1)
+		})
+	}
+}
+
+func TestOutboxDispatcherRepublishesAfterCrashBetweenPublishAndRecord(t *testing.T) {
+	pool := schedulerOutboxTestPool(t)
+	ctx := context.Background()
+	fixture := seedSchedulerOutboxRoots(t, pool, 1)
+	repo := workflow.NewPostgresRepository(pool)
+	if _, err := repo.QueueRunnableTaskRuns(ctx, fixture.workflowRunID); err != nil {
+		t.Fatalf("queue runnable task runs: %v", err)
+	}
+	publisher := &fakePublisher{}
+	events, err := repo.ClaimPendingTaskOutboxEvents(ctx)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("claim outbox event: %#v, %v", events, err)
+	}
+	// First dispatcher publishes, then dies before recording it.
+	_, _ = publisher.PublishTask(ctx, queue.TaskMessage{TaskRunID: events[0].TaskRunID})
+	if _, err := pool.Exec(ctx, `UPDATE task_outbox_events SET lease_expires_at = now() WHERE id = $1`, events[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewOutboxDispatcher(repo, publisher).DispatchPendingTaskOutboxEvents(ctx); err != nil {
+		t.Fatalf("dispatch after lease expiry: %v", err)
+	}
+	if len(publisher.messages) != 2 || publisher.messages[0].TaskRunID != publisher.messages[1].TaskRunID {
+		t.Fatalf("expected one duplicate publish for the same task run, got %#v", publisher.messages)
+	}
+	assertSchedulerOutboxPublishedCount(t, pool, fixture.workflowRunID, 1)
+}
+
+func TestOutboxDispatcherContinuesAfterLosingAClaim(t *testing.T) {
+	pool := schedulerOutboxTestPool(t)
+	ctx := context.Background()
+	fixture := seedSchedulerOutboxRoots(t, pool, 2)
+	repo := workflow.NewPostgresRepository(pool)
+	if _, err := repo.QueueRunnableTaskRuns(ctx, fixture.workflowRunID); err != nil {
+		t.Fatalf("queue runnable task runs: %v", err)
+	}
+	stolen := false
+	dispatcher := NewOutboxDispatcher(repo, publisherFunc(func(_ context.Context, message queue.TaskMessage) (string, error) {
+		if !stolen {
+			stolen = true
+			if _, err := pool.Exec(ctx, `UPDATE task_outbox_events SET claim_token = gen_random_uuid() WHERE task_run_id = $1`, message.TaskRunID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return "1-0", nil
+	}))
+	if err := dispatcher.DispatchPendingTaskOutboxEvents(ctx); err != nil {
+		t.Fatalf("dispatch with one lost claim: %v", err)
+	}
+	assertSchedulerOutboxStatusCount(t, pool, fixture.workflowRunID, "publishing", 1)
+	assertSchedulerOutboxPublishedCount(t, pool, fixture.workflowRunID, 1)
 }

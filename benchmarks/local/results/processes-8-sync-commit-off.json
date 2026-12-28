@@ -1,0 +1,83 @@
+{
+  "options": {
+    "scenario": "scale",
+    "runs": 1000,
+    "repeat": 3,
+    "warmup_runs": 100,
+    "workers": 8,
+    "workers_crashed": 0,
+    "concurrency": 16,
+    "task_duration_ns": 10000000,
+    "timeout_ns": 240000000000
+  },
+  "environment": {
+    "api_pool_size": "16",
+    "commit": "94e6f15",
+    "docker": "10 CPUs, 8218034176 bytes",
+    "go": "go1.27.5",
+    "host": "darwin/arm64, 10 CPUs",
+    "postgres": "17.12",
+    "postgres_max_connections": "100",
+    "postgres_synchronous_commit": "off",
+    "worker_pool_size": "4"
+  },
+  "repetitions": [
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 14.179148,
+      "workflows_per_second": 70.5260993114678,
+      "p50_ms": 217.9075,
+      "p95_ms": 237.05435,
+      "p99_ms": 246.03228,
+      "median_task_queue_wait_ms": 48.896,
+      "median_task_attempt_ms": 15.834
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 14.109958,
+      "workflows_per_second": 70.8719331411192,
+      "p50_ms": 216.8875,
+      "p95_ms": 240.7836,
+      "p99_ms": 250.06599,
+      "median_task_queue_wait_ms": 48.976,
+      "median_task_attempt_ms": 15.8035
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 13.955369,
+      "workflows_per_second": 71.65700885444161,
+      "p50_ms": 213.9805,
+      "p95_ms": 233.89965,
+      "p99_ms": 245.16297,
+      "median_task_queue_wait_ms": 47.855999999999995,
+      "median_task_attempt_ms": 15.67
+    }
+  ],
+  "median": {
+    "submitted": 1000,
+    "completed": 1000,
+    "seconds": 14.109958,
+    "workflows_per_second": 70.8719331411192,
+    "p50_ms": 216.8875,
+    "p95_ms": 237.05435,
+    "p99_ms": 246.03228,
+    "median_task_queue_wait_ms": 48.896,
+    "median_task_attempt_ms": 15.8035
+  },
+  "usage": {
+    "api_cpu_seconds": 5.139757,
+    "measured_seconds": 42.315214459,
+    "total_worker_cpu_seconds": 33.554274
+  },
+  "active_db_sessions_by_wait": {
+    "Client:ClientRead": 293,
+    "IO:DataFileExtend": 2,
+    "LWLock:BufferContent": 1,
+    "Lock:transactionid": 9,
+    "running": 252,
+    "samples": 423
+  }
+}

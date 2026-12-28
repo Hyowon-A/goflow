@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,6 +23,8 @@ import (
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/joho/godotenv"
 )
+
+const processErrorBackoff = 250 * time.Millisecond
 
 func main() {
 	if err := run(); err != nil {
@@ -42,22 +47,27 @@ func run() error {
 	)
 	defer stop()
 
+	return runWorker(ctx, cfg, newExecutorRegistry())
+}
+
+// runWorker processes tasks until ctx is cancelled. Outbox dispatch, retries and
+// lease recovery run in their own goroutines so a long task never delays them.
+func runWorker(ctx context.Context, cfg config.Config, executors worker.ExecutorRegistry) error {
 	db, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 
-	consumerCfg := queue.ConsumerConfig{
+	redisConsumer, err := queue.NewRedisStreamConsumer(queue.ConsumerConfig{
 		Addr:         cfg.RedisAddr,
 		StreamName:   cfg.QueueStreamName,
 		GroupName:    cfg.QueueConsumerGroup,
 		ConsumerName: cfg.WorkerID,
 		BlockTimeout: cfg.QueueBlockTimeout,
-		Count:        uint(cfg.QueueReadCount),
-	}
-
-	redisConsumer, err := queue.NewRedisStreamConsumer(consumerCfg)
+		// A live worker may still hold the task, so PostgreSQL decides who runs it.
+		ReclaimIdle: cfg.WorkerLeaseDuration,
+	})
 	if err != nil {
 		return err
 	}
@@ -80,28 +90,6 @@ func run() error {
 
 	outboxDispatcher := scheduler.NewOutboxDispatcherWithMetrics(repo, publisher, registry)
 	schedulerService := scheduler.NewServiceWithMetrics(repo, publisher, registry)
-
-	var metricsServer *http.Server
-	var metricsServerErrors <-chan error
-	if cfg.WorkerMetricsPort != "" {
-		metricsServer = &http.Server{
-			Addr:              ":" + cfg.WorkerMetricsPort,
-			Handler:           workerMetricsHandler(registry),
-			ReadHeaderTimeout: 5 * time.Second,
-		}
-		serverErrors := make(chan error, 1)
-		metricsServerErrors = serverErrors
-		go func() {
-			log.Printf("starting GoFlow worker metrics on :%s", cfg.WorkerMetricsPort)
-			serverErrors <- metricsServer.ListenAndServe()
-		}()
-		defer func() {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = metricsServer.Shutdown(shutdownCtx)
-		}()
-	}
-
 	service := worker.NewServiceWithMetrics(
 		worker.ServiceConfig{
 			WorkerID:          cfg.WorkerID,
@@ -111,24 +99,61 @@ func run() error {
 		redisConsumer,
 		repo,
 		repo,
-		newExecutorRegistry(),
+		executors,
 		registry,
 		schedulerService,
 	)
-	outboxTicker := time.NewTicker(cfg.QueueBlockTimeout)
-	defer outboxTicker.Stop()
-	recoveryTicker := time.NewTicker(cfg.WorkerRecoveryInterval)
-	defer recoveryTicker.Stop()
-	dispatchOutbox := func() {
-		if err := outboxDispatcher.DispatchPendingTaskOutboxEvents(ctx); err != nil {
-			log.Printf("task outbox dispatch failed: %v", err)
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait() // Runs before the connections above close.
+	defer cancel(nil)
+
+	if cfg.WorkerMetricsPort != "" {
+		metricsServer := &http.Server{
+			Addr:              ":" + cfg.WorkerMetricsPort,
+			Handler:           workerMetricsHandler(registry),
+			ReadHeaderTimeout: 5 * time.Second,
 		}
+		wg.Go(func() {
+			log.Printf("starting GoFlow worker metrics on :%s", cfg.WorkerMetricsPort)
+			if err := metricsServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				cancel(fmt.Errorf("worker metrics server: %w", err))
+			}
+		})
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = metricsServer.Shutdown(shutdownCtx)
+		}()
 	}
-	recoverExpiredTaskRuns := func() {
-		if err := schedulerService.RecoverExpiredRunningTaskRuns(ctx); err != nil {
-			log.Printf("recover expired task runs failed: %v", err)
-		}
+
+	every := func(interval time.Duration, name string, fn func(context.Context) error) {
+		wg.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if err := fn(ctx); err != nil && ctx.Err() == nil {
+						log.Printf("%s failed: %v", name, err)
+					}
+				}
+			}
+		})
 	}
+	every(cfg.QueueBlockTimeout, "task outbox dispatch", outboxDispatcher.DispatchPendingTaskOutboxEvents)
+	every(cfg.QueueBlockTimeout, "retry queueing", func(ctx context.Context) error {
+		return schedulerService.QueueDueRetryTaskRuns(ctx, time.Now())
+	})
+	every(cfg.WorkerRecoveryInterval, "recovery", func(ctx context.Context) error {
+		return errors.Join(
+			schedulerService.RecoverExpiredRunningTaskRuns(ctx),
+			schedulerService.ReconcileWorkflowRuns(ctx),
+		)
+	})
 
 	log.Printf(
 		"starting GoFlow worker id=%s stream=%s group=%s",
@@ -137,43 +162,27 @@ func run() error {
 		cfg.QueueConsumerGroup,
 	)
 
-	for {
-		select {
-		case <-outboxTicker.C:
-			dispatchOutbox()
-		case <-recoveryTicker.C:
-			recoverExpiredTaskRuns()
-		case err := <-metricsServerErrors:
-			if !errors.Is(err, http.ErrServerClosed) {
-				return err
-			}
-		default:
-		}
-
-		if err := service.ProcessOne(ctx); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				break
-			}
-			if errors.Is(err, queue.ErrNoMessage) {
-				if ctx.Err() != nil {
-					break
-				}
-				dispatchOutbox()
-				continue
-			}
-
-			log.Printf("worker process one failed: %v", err)
+	for ctx.Err() == nil {
+		err := service.ProcessOne(ctx)
+		if err == nil || errors.Is(err, queue.ErrNoMessage) || ctx.Err() != nil {
 			continue
+		}
+		log.Printf("worker process one failed: %v", err)
+		select { // Do not spin while PostgreSQL or Redis is down.
+		case <-ctx.Done():
+		case <-time.After(processErrorBackoff):
 		}
 	}
 
+	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
+		return cause
+	}
 	log.Printf("GoFlow worker stopped gracefully id=%s", cfg.WorkerID)
-
 	return nil
 }
 
 func newExecutorRegistry() worker.ExecutorRegistry {
-	return worker.NewExecutorRegistry(map[string]worker.Executor{
+	executors := map[string]worker.Executor{
 		worker.ExecutorTypeSleep:              worker.SleepExecutor{},
 		worker.ExecutorTypeLog:                worker.NewLogExecutor(log.Default()),
 		worker.ExecutorTypeRandomFail:         worker.NewRandomFailExecutor(nil),
@@ -183,7 +192,9 @@ func newExecutorRegistry() worker.ExecutorRegistry {
 		recallify.ExecutorTypeValidateMCQs:    recallify.RecallifyValidateMCQsExecutor{},
 		recallify.ExecutorTypeMergeStudySet:   recallify.RecallifyMergeStudySetExecutor{},
 		recallify.ExecutorTypeNotifyCallback:  recallify.RecallifyNotifyCallbackExecutor{},
-	})
+	}
+	maps.Copy(executors, benchExecutors())
+	return worker.NewExecutorRegistry(executors)
 }
 
 func workerMetricsHandler(registry *metrics.Registry) http.Handler {

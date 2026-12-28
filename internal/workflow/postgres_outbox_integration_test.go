@@ -72,6 +72,7 @@ func TestPostgresRepositoryMarkTaskOutboxEventPublishedPreventsReclaim(t *testin
 
 	if err := repo.MarkTaskOutboxEventPublished(context.Background(), MarkTaskOutboxEventPublishedInput{
 		EventID:        events[0].ID,
+		ClaimToken:     claimed[0].ClaimToken,
 		RedisMessageID: "redis-1-0",
 	}); err != nil {
 		t.Fatalf("mark task outbox event published: %v", err)
@@ -101,8 +102,9 @@ func TestPostgresRepositoryRecordTaskOutboxEventFailureLeavesRowClaimable(t *tes
 	}
 
 	if err := repo.RecordTaskOutboxEventFailure(context.Background(), RecordTaskOutboxEventFailureInput{
-		EventID:   events[0].ID,
-		LastError: "redis unavailable",
+		EventID:    events[0].ID,
+		ClaimToken: claimed[0].ClaimToken,
+		LastError:  "redis unavailable",
 	}); err != nil {
 		t.Fatalf("record task outbox event failure: %v", err)
 	}

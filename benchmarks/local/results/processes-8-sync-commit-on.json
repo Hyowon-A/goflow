@@ -1,0 +1,85 @@
+{
+  "options": {
+    "scenario": "scale",
+    "runs": 1000,
+    "repeat": 3,
+    "warmup_runs": 100,
+    "workers": 8,
+    "workers_crashed": 0,
+    "concurrency": 16,
+    "task_duration_ns": 10000000,
+    "timeout_ns": 240000000000
+  },
+  "environment": {
+    "api_pool_size": "16",
+    "commit": "94e6f15",
+    "docker": "10 CPUs, 8218034176 bytes",
+    "go": "go1.27.5",
+    "host": "darwin/arm64, 10 CPUs",
+    "postgres": "17.12",
+    "postgres_max_connections": "100",
+    "postgres_synchronous_commit": "on",
+    "worker_pool_size": "4"
+  },
+  "repetitions": [
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 13.987196,
+      "workflows_per_second": 71.4939577596539,
+      "p50_ms": 215.456,
+      "p95_ms": 232.30505,
+      "p99_ms": 241.22992,
+      "median_task_queue_wait_ms": 48.138999999999996,
+      "median_task_attempt_ms": 15.875
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 14.706451,
+      "workflows_per_second": 67.99737067767065,
+      "p50_ms": 225.5755,
+      "p95_ms": 247.39994999999996,
+      "p99_ms": 261.35348,
+      "median_task_queue_wait_ms": 50.909,
+      "median_task_attempt_ms": 16.1655
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 17.233791,
+      "workflows_per_second": 58.0255383159747,
+      "p50_ms": 254.3915,
+      "p95_ms": 363.95939999999996,
+      "p99_ms": 472.10852,
+      "median_task_queue_wait_ms": 59.2655,
+      "median_task_attempt_ms": 17.244
+    }
+  ],
+  "median": {
+    "submitted": 1000,
+    "completed": 1000,
+    "seconds": 14.706451,
+    "workflows_per_second": 67.99737067767065,
+    "p50_ms": 225.5755,
+    "p95_ms": 247.39994999999996,
+    "p99_ms": 261.35348,
+    "median_task_queue_wait_ms": 50.909,
+    "median_task_attempt_ms": 16.1655
+  },
+  "usage": {
+    "api_cpu_seconds": 5.140627,
+    "measured_seconds": 45.997319625,
+    "total_worker_cpu_seconds": 33.090863
+  },
+  "active_db_sessions_by_wait": {
+    "Client:ClientRead": 213,
+    "IO:WalSync": 198,
+    "IO:WalWrite": 4,
+    "LWLock:WALInsert": 1,
+    "LWLock:WALWrite": 99,
+    "Lock:transactionid": 18,
+    "running": 455,
+    "samples": 459
+  }
+}

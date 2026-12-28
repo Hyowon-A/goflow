@@ -202,8 +202,8 @@ func TestServiceQueueDueRetryTaskRunsDispatchesNothingWhenNoRowsChanged(t *testi
 	if repo.claims != 0 {
 		t.Fatalf("expected no outbox claim when no rows changed, got %d", repo.claims)
 	}
-	if !strings.Contains(logs.String(), `"reason":"no_due_retry_task_runs"`) {
-		t.Fatalf("expected no-op retry scheduler log, got %s", logs.String())
+	if logs.Len() != 0 {
+		t.Fatalf("expected an empty retry scan to stay quiet, got %s", logs.String())
 	}
 }
 
@@ -228,7 +228,7 @@ func TestServiceIncrementsQueueAndRecoveryMetrics(t *testing.T) {
 		},
 		recoveredTaskRuns: []workflow.TaskRun{
 			{ID: "recovered-task-run-1"},
-			{ID: "recovered-task-run-2"},
+			{ID: "recovered-task-run-2", Status: workflow.TaskRunStatusDeadLetter},
 		},
 	}
 	metrics := &fakeMetrics{}
@@ -244,8 +244,11 @@ func TestServiceIncrementsQueueAndRecoveryMetrics(t *testing.T) {
 		t.Fatalf("recover expired task runs: %v", err)
 	}
 
-	if got := metrics.counts["goflow_task_runs_queued_total"]; got != 5 {
-		t.Fatalf("expected queued metric to add all queued rows, got %d", got)
+	if got := metrics.counts["goflow_task_runs_queued_total"]; got != 4 {
+		t.Fatalf("expected queued metric to count only queued rows, got %d", got)
+	}
+	if got := metrics.counts["goflow_task_runs_dead_lettered_total"]; got != 1 {
+		t.Fatalf("expected one dead-lettered recovery, got %d", got)
 	}
 	if got := metrics.counts["goflow_worker_lease_recoveries_total"]; got != 2 {
 		t.Fatalf("expected lease recovery metric to add recovered rows, got %d", got)
@@ -360,6 +363,12 @@ func (r *fakeRepository) RecoverExpiredRunningTaskRuns(context.Context) ([]workf
 		return nil, r.recoveryErr
 	}
 	return r.recoveredTaskRuns, nil
+}
+
+func (r *fakeRepository) ListStalledWorkflowRuns(context.Context) ([]string, error) { return nil, nil }
+
+func (r *fakeRepository) FinalizeWorkflowRun(context.Context, string) (workflow.WorkflowRun, bool, error) {
+	return workflow.WorkflowRun{}, false, nil
 }
 
 func (r *fakeRepository) ClaimPendingTaskOutboxEvents(context.Context) ([]workflow.TaskOutboxEvent, error) {

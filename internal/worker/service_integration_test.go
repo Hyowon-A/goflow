@@ -3,23 +3,17 @@ package worker
 import (
 	"context"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/Hyowon-A/goflow/internal/database"
 	"github.com/Hyowon-A/goflow/internal/queue"
+	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-const (
-	defaultWorkerServiceTestDatabaseURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disable"
-	workerServiceMigrationPath          = "../../migrations/001_initial_schema.up.sql"
 )
 
 var (
@@ -396,7 +390,7 @@ func workerServiceTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	workerServicePoolOnce.Do(func() {
-		workerServiceShared, workerServicePoolErr = setupWorkerServiceTestDatabase(context.Background())
+		workerServiceShared, workerServicePoolErr = testdb.Open(context.Background(), "worker")
 	})
 
 	if workerServicePoolErr != nil {
@@ -404,44 +398,6 @@ func workerServiceTestPool(t *testing.T) *pgxpool.Pool {
 	}
 
 	return workerServiceShared
-}
-
-func setupWorkerServiceTestDatabase(ctx context.Context) (*pgxpool.Pool, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = defaultWorkerServiceTestDatabaseURL
-	}
-
-	pool, err := database.Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, err
-	}
-
-	var schemaApplied bool
-	err = pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = 'workflows'
-		)
-	`).Scan(&schemaApplied)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	if !schemaApplied {
-		migrationSQL, err := os.ReadFile(workerServiceMigrationPath)
-		if err != nil {
-			pool.Close()
-			return nil, err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			pool.Close()
-			return nil, err
-		}
-	}
-
-	return pool, nil
 }
 
 type workerServiceTaskRunFixture struct {

@@ -26,13 +26,12 @@ func TestParseFlags(t *testing.T) {
 		"-recallify-url", "http://localhost:8080",
 		"-fixture", "notes.txt",
 		"-json",
-		"-output", "summary.json",
 		"-tag", "baseline",
 	})
 	if err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
-	if cfg.runs != 4 || cfg.workers != 3 || cfg.timeout != 5*time.Second || cfg.stream != "custom" || cfg.recallifyURL != "http://localhost:8080" || cfg.fixture != "notes.txt" || !cfg.jsonOutput || cfg.output != "summary.json" || cfg.tag != "baseline" {
+	if cfg.runs != 4 || cfg.workers != 3 || cfg.timeout != 5*time.Second || cfg.stream != "custom" || cfg.recallifyURL != "http://localhost:8080" || cfg.fixture != "notes.txt" || !cfg.jsonOutput || cfg.tag != "baseline" {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 
@@ -42,7 +41,7 @@ func TestParseFlags(t *testing.T) {
 }
 
 func TestLoadRecallifyFixture(t *testing.T) {
-	text, err := loadRecallifyFixture("")
+	text, err := loadRecallifyFixture(defaultRecallifyFixturePath)
 	if err != nil {
 		t.Fatalf("load default fixture: %v", err)
 	}
@@ -272,16 +271,6 @@ func TestRenderRecallifyJSONSummary(t *testing.T) {
 		if got[key] != want {
 			t.Fatalf("expected %s=%#v, got %#v in %#v", key, want, got[key], got)
 		}
-	}
-}
-
-func TestWriteRecallifySummaryOutput(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "summary.json")
-	if err := writeRecallifySummaryOutput(path, recallifySummary{GenerationMode: "recallify_backend"}); err != nil {
-		t.Fatalf("write summary output: %v", err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("stat summary output: %v", err)
 	}
 }
 

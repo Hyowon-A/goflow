@@ -4,14 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
+const reclaimStart = "0-0"
+
+// RedisStreamConsumer is not safe for concurrent ReceiveTask calls.
 type RedisStreamConsumer struct {
 	config ConsumerConfig
 	client *redis.Client
+
+	reclaimCursor string
+	nextReclaim   time.Time
 }
 
 func NewRedisStreamConsumer(config ConsumerConfig) (*RedisStreamConsumer, error) {
@@ -29,13 +37,16 @@ func NewRedisStreamConsumer(config ConsumerConfig) (*RedisStreamConsumer, error)
 	}
 
 	return &RedisStreamConsumer{
-		config: config,
-		client: client,
+		config:        config,
+		client:        client,
+		reclaimCursor: reclaimStart,
 	}, nil
 }
 
 func ensureRedisStreamConsumerGroup(ctx context.Context, client *redis.Client, config ConsumerConfig) error {
-	err := client.XGroupCreateMkStream(ctx, config.StreamName, config.GroupName, "$").Err()
+	// Start at 0 so tasks published before the first worker are delivered.
+	// An existing group keeps its position (BUSYGROUP).
+	err := client.XGroupCreateMkStream(ctx, config.StreamName, config.GroupName, "0").Err()
 	if err == nil {
 		return nil
 	}
@@ -55,11 +66,21 @@ func (c *RedisStreamConsumer) ReceiveTask(ctx context.Context) (ReceivedTaskMess
 		return ReceivedTaskMessage{}, ErrInvalidConfig
 	}
 
+	reclaimed, err := c.reclaim(ctx)
+	if err != nil {
+		return ReceivedTaskMessage{}, err
+	}
+	if reclaimed != nil {
+		received, err := c.parse(ctx, *reclaimed)
+		received.Reclaimed = true
+		return received, err
+	}
+
 	streams, err := c.client.XReadGroup(ctx, &redis.XReadGroupArgs{
 		Group:    c.config.GroupName,
 		Consumer: c.config.ConsumerName,
 		Streams:  []string{c.config.StreamName, ">"},
-		Count:    int64(c.config.Count),
+		Count:    1, // ReceiveTask returns one message; reading more would strand the rest.
 		Block:    c.config.BlockTimeout,
 	}).Result()
 	if err != nil {
@@ -72,16 +93,54 @@ func (c *RedisStreamConsumer) ReceiveTask(ctx context.Context) (ReceivedTaskMess
 		return ReceivedTaskMessage{}, ErrNoMessage
 	}
 
-	message := streams[0].Messages[0]
-	fields, err := redisMessageFields(message.Values)
-	if err != nil {
-		return ReceivedTaskMessage{}, err
-	}
-
-	return NewReceivedTaskMessage(message.ID, fields)
+	return c.parse(ctx, streams[0].Messages[0])
 }
 
-func redisMessageFields(values map[string]interface{}) (map[string]string, error) {
+// reclaim returns the next message abandoned by another consumer, or nil. It
+// follows the XAUTOCLAIM cursor across calls and rescans every ReclaimIdle/2.
+func (c *RedisStreamConsumer) reclaim(ctx context.Context) (*redis.XMessage, error) {
+	if c.config.ReclaimIdle == 0 || time.Now().Before(c.nextReclaim) {
+		return nil, nil
+	}
+	for {
+		messages, next, err := c.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+			Stream:   c.config.StreamName,
+			Group:    c.config.GroupName,
+			Consumer: c.config.ConsumerName,
+			MinIdle:  c.config.ReclaimIdle,
+			Start:    c.reclaimCursor,
+			Count:    1,
+		}).Result()
+		if err != nil {
+			return nil, fmt.Errorf("reclaim task message: %w", err)
+		}
+		c.reclaimCursor = next
+		if next == reclaimStart {
+			c.nextReclaim = time.Now().Add(c.config.ReclaimIdle / 2)
+		}
+		if len(messages) > 0 {
+			return &messages[0], nil
+		}
+		if next == reclaimStart {
+			return nil, nil
+		}
+	}
+}
+
+// parse drops malformed messages, which would otherwise be reclaimed forever.
+// Unknown schema versions stay pending for a worker that understands them.
+func (c *RedisStreamConsumer) parse(ctx context.Context, message redis.XMessage) (ReceivedTaskMessage, error) {
+	received, err := NewReceivedTaskMessage(message.ID, redisMessageFields(message.Values))
+	if errors.Is(err, ErrInvalidTaskMessage) {
+		slog.ErrorContext(ctx, "invalid_task_message_dropped", slog.String("redis_message_id", message.ID))
+		if ackErr := c.AckTask(ctx, message.ID); ackErr != nil {
+			return ReceivedTaskMessage{}, ackErr
+		}
+	}
+	return received, err
+}
+
+func redisMessageFields(values map[string]interface{}) map[string]string {
 	fields := make(map[string]string, len(values))
 	for key, value := range values {
 		switch typedValue := value.(type) {
@@ -94,7 +153,7 @@ func redisMessageFields(values map[string]interface{}) (map[string]string, error
 		}
 	}
 
-	return fields, nil
+	return fields
 }
 
 func (c *RedisStreamConsumer) AckTask(ctx context.Context, messageID string) error {

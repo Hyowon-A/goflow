@@ -1,393 +1,161 @@
 # GoFlow
 
-GoFlow is a distributed workflow orchestration engine written in Go.
+GoFlow is a distributed workflow engine written in Go. It schedules dependent
+tasks across workers and uses leases, retries and reconciliation to recover
+interrupted work.
 
-It is designed to execute dependency-based tasks across multiple workers while
-maintaining durable workflow state and supporting reliable failure recovery.
+PostgreSQL stores workflow state and coordinates task ownership. Redis Streams
+distributes tasks to workers.
 
-## Current Capabilities
+## Measured Results
 
-- Separate API and worker applications
-- Environment-based configuration
-- PostgreSQL integration using `pgx`
-- Local PostgreSQL and Redis setup with Docker Compose
-- Redis Streams task publisher
-- Redis Streams worker consumer groups
-- Health and readiness endpoints
-- Workflow definition API endpoints
-- Task definition and dependency API endpoints
-- Workflow run creation with transactional task-run initialization
-- DAG scheduler queueing for root tasks and ready successors
-- Retry policy parsing and retry-wait persistence
-- Due-retry queueing support through the scheduler service
-- Transactional task outbox publishing and recovery
-- Worker task-run claiming from `queued` to `running`
-- Worker leases, heartbeats and expired-lease recovery
-- Worker task execution with task-attempt creation and completion
-- Idempotent workflow-run submission with `Idempotency-Key`
-- Duplicate queue-message acknowledgement for already-owned or terminal task runs
-- Built-in `sleep`, `log` and `random_fail` task executors
-- Workflow DAG validation with dependency cycle rejection
-- Workflow, task-run and task-attempt state transition validation
-- Consistent JSON error responses with request IDs
-- Structured request, idempotency, scheduler and duplicate-message logging
-- Prometheus-style API metrics at `GET /metrics`
-- Optional worker metrics server with `GET /metrics` and `GET /health`
-- Local Prometheus and Grafana dashboard provisioning
-- Local load-check command for a repeatable `A -> B, C -> D` workflow
-- Recallify workflow demo with deterministic and real-backend generation modes
-- Local baseline and scaling benchmark scripts with committed JSON summaries
-- Evidence-based incident report CLI for workflow runs
-- Operations checks for Redis outages, stopped workers, duplicates and retry
-  exhaustion
-- Graceful shutdown on `Ctrl+C` and `SIGTERM`
-- Standardised development commands through a `Makefile`
+**All 44 interrupted tasks recovered.** Six runs with real worker processes
+stopped by `SIGKILL`, 3,300 tasks in total:
 
-## Architecture
+| Workers die | Interrupted tasks | Lost | Duplicate database writes | Recovery p95 |
+| --- | ---: | ---: | ---: | ---: |
+| After receiving a message, before claiming the task | 16 | 0 | 0 | 7.5s |
+| After claiming outbox events, before publishing them | 24 | 0 | 0 | 31.0s |
+| While running, 2 of 4 workers | 4 | 0 | 0 | 5.8s |
 
-```mermaid
-flowchart LR
-    Client --> API[GoFlow API]
-    API --> Postgres[(PostgreSQL)]
-    Postgres --> Outbox[Task outbox]
-    Outbox --> Redis[(Redis Streams)]
-    Redis --> Workers[Worker pool]
-    Workers --> Postgres
-```
+A unique constraint blocked four repeated writes to the test database.
+Each task produced one committed effect. These tests set `max_attempts` to 3.
+The p95 values pool interrupted tasks across both runs of each scenario.
 
-PostgreSQL is the source of truth for workflow and task state.
+Before the recovery work, the first two cases left 32 and 27 of 100 tasks stuck.
+These runs use a 5 second worker lease; the default is 30 seconds. See the
+[failure report](benchmarks/local/failure-report.md).
 
-Redis Streams is the task-delivery boundary. The current implementation can
-publish task messages to a configured stream, consume them with Redis consumer
-groups, queue runnable task runs with matching outbox rows transactionally,
-recover unpublished outbox rows, claim queued task runs in PostgreSQL, execute
-the task under a renewable lease, persist a task attempt, and acknowledge Redis
-messages only after completion is persisted. The scheduler service can also
-queue due retry task runs with matching outbox rows; the worker command
-dispatches existing outbox rows and periodically recovers expired running task
-runs, but it does not run a due-retry scan itself.
+**Eight workers reach 6.4 times the throughput of one.** Each workflow has four tasks
+(`A -> B, C -> D`) of about 10 ms. Values are medians of five runs of 1,000
+workflows, with 16 in flight and separate worker processes on one laptop:
 
-```mermaid
-flowchart TD
-    RedisXADD[Redis XADD] --> Stream[Redis stream message]
-    Stream --> Read[Worker XREADGROUP]
-    Read --> Claim[PostgreSQL claim: queued to running]
-    Claim --> Load[Load task definition and input]
-    Load --> Attempt[Create running task_attempt]
-    Attempt --> Execute[Execute task]
-    Execute --> Complete[Persist task_attempt and task_run outcome]
-    Complete -->|success| Ack[Redis XACK]
-    Complete -->|retryable failure| RetryWait[retry_wait until next_retry_at]
-    Ack --> Removed[Message removed from pending]
-    Complete -->|persistence error| Pending[Message remains pending]
-```
+| Workers | Workflows/s | p50 | p95 | p99 | Speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 11.1 | 1,436 ms | 1,494 ms | 1,513 ms | 1.00× |
+| 2 | 21.1 | 749 ms | 818 ms | 850 ms | 1.91× |
+| 4 | 39.8 | 392 ms | 429 ms | 439 ms | 3.60× |
+| 8 | 70.7 | 215 ms | 243 ms | 263 ms | 6.39× |
 
-Redis says which task run a worker should try. PostgreSQL decides whether that
-worker is allowed to own it. The API exposes process-local Prometheus text
-metrics at `/metrics`; these values reset on process restart.
+See [Local benchmarks](benchmarks/local/README.md) for the setup and what limits
+scaling.
 
-## Database Schema
+## How It Works
 
-The initial PostgreSQL schema separates reusable workflow definitions from
-runtime execution state.
+![Client, GoFlow API, PostgreSQL, Redis Streams and Go workers](docs/images/system-architecture.svg)
 
-![GoFlow database schema](docs/images/database-schema.png)
+How a workflow runs, from the request to the result:
 
-`workflow_runs` and `task_runs` store runtime inputs, outputs, statuses and
-timestamps. `task_attempts` stores individual retry attempts so failures are not
-overwritten by later retries. `task_outbox_events` stores durable Redis publish
-work for queued task runs. Claimed task runs store `locked_by`,
-`lease_expires_at` and `last_heartbeat_at` so crashed workers can be recovered.
+![Twelve steps from the client request, through task execution, to the finished workflow](docs/images/workflow-execution.svg)
 
-Task retry policy is read from task `config.retry`:
+How surviving workers handle interrupted work:
 
-```json
-{
-  "retry": {
-    "max_attempts": 3,
-    "initial_delay": "1s",
-    "multiplier": 2
-  }
-}
-```
+![Four points where a process can stop, how each is found and how the work continues](docs/images/crash-recovery.svg)
 
-All fields are optional. Missing retry policy means one attempt. Delays use Go
-duration strings. Invalid retry config fails the current attempt before executor
-execution so invalid tasks do not loop. A retry policy only permits retries; the
-executor result must also mark the failure as retryable.
+## Guarantees And Limits
 
-The schema uses named primary keys, unique constraints, check constraints and
-composite foreign keys to prevent invalid cross-workflow dependencies and
-mismatched task runs.
+| Guarantee | How |
+| --- | --- |
+| A queued task always has a message to publish | State change and outbox event share a transaction |
+| Only one worker owns a task at a time | Conditional claim and lease in PostgreSQL |
+| A late worker cannot overwrite a newer result | Completion checks the owner, attempt and lease |
+| A task starts only after all its predecessors complete | Checked in the query that queues it |
+| Surviving workers requeue expired tasks with attempts remaining | Leases, message reclaiming and reconciliation |
 
-## Workflow DAG Validation
+Limits:
 
-Workflow dependencies form a directed acyclic graph. Dependency edges point from
-predecessor task to successor task.
+- **Tasks run at least once, not exactly once.** A task interrupted by a crash can
+  run again. In the tests a unique key blocked the second write. External APIs need
+  their own idempotency key.
+- **Losing Redis data is not covered.** Messages already marked `published` are not
+  sent again.
+- A crash uses up an attempt. With the default `max_attempts` of 1, a task whose
+  worker dies during execution is dead-lettered.
+- Redis messages, outbox events and idempotency keys are never cleaned up.
+- Executors have no maximum run time, so a stuck executor holds its task.
+- Results come from one laptop. They are not production capacity figures.
 
-```mermaid
-flowchart LR
-    extract --> transform --> load
-```
+## Quick Start
 
-GoFlow validates dependency graphs before accepting new dependency edges. The
-graph builder tracks all task IDs, outgoing edges, in-degree counts, root tasks
-and leaf tasks. Roots, leaves and successor lists are sorted for deterministic
-output.
-
-Cycle detection uses Kahn's algorithm. When creating a dependency, the
-PostgreSQL repository locks the workflow row, loads tasks and existing
-dependencies inside the same transaction, validates the proposed graph and only
-then inserts the edge. Cyclic dependency requests return a stable
-`dependency_cycle` API error.
-
-Multiple roots, multiple leaves and disconnected components are valid.
-
-## State Transition Automata
-
-GoFlow keeps workflow-run, task-run and task-attempt lifecycles separate. The
-state-machine implementation is in `internal/workflow/state_machine.go`.
-
-Workflow run:
-
-![Workflow run state automaton](docs/images/workflow-run-automaton.svg)
-
-Task run:
-
-![Task run state automaton](docs/images/task-run-automaton.svg)
-
-Task attempt:
-
-![Task attempt state automaton](docs/images/task-attempt-automaton.svg)
-
-Terminal states have no outgoing transitions. Same-state transitions and
-unknown states are rejected by the workflow package before persistence or worker
-logic can depend on them.
-
-Schema files:
-
-- [Initial up migration](migrations/001_initial_schema.up.sql)
-- [Initial down migration](migrations/001_initial_schema.down.sql)
-- [Schema constraint tests](internal/database/schema_constraints_test.go)
-- [ADR-001: Separate Workflow Definitions from Execution State](docs/adr/ADR-001-workflow-definitions-and-execution-runs.md)
-
-## Project Structure
-
-```text
-cmd/
-  api/
-  incidentreport/
-  loadcheck/
-  recallify/
-  worker/
-
-internal/
-  config/
-  database/
-  httpserver/
-  metrics/
-  queue/
-  recallify/
-  scheduler/
-  worker/
-  workflow/
-
-docs/
-migrations/
-tests/
-```
-
-## Local Development
-
-Create the local environment file:
+Needs Go 1.27.5, Docker Compose, `make`, `curl` and `jq`.
 
 ```sh
 cp .env.example .env
+docker compose up -d --wait postgres redis
+make migrate   # empty database only
+make api       # terminal 1
+make worker    # terminal 2
 ```
 
-Start local infrastructure:
+If your database was created before migration 005, see
+[Database migrations](docs/operations.md#database-migrations).
+
+In a third terminal, create a workflow and run it:
 
 ```sh
-make postgres-up
-make redis-up
+(
+  set -eu
+  API=http://localhost:8081
+
+  WORKFLOW_ID=$(curl -fsS -X POST "$API/workflows" \
+    -H 'Content-Type: application/json' \
+    -d '{"name":"demo"}' | jq -er '.id')
+
+  curl -fsS -X POST "$API/workflows/$WORKFLOW_ID/tasks" \
+    -H 'Content-Type: application/json' \
+    -d '{"name":"hello","executor_type":"log","config":{"message":"hello from GoFlow"}}'
+
+  RUN_ID=$(curl -fsS -X POST "$API/workflows/$WORKFLOW_ID/runs" \
+    -H 'Content-Type: application/json' \
+    -H 'Idempotency-Key: demo-run-1' \
+    -d '{"input":{"source":"readme"}}' | jq -er '.id')
+
+  curl -fsS "$API/workflows/$WORKFLOW_ID/runs/$RUN_ID"
+)
 ```
 
-Start the API:
-
-```sh
-make api
-```
-
-Start the worker:
-
-```sh
-make worker
-```
-
-Run formatting, static analysis, and tests:
+Run the tests:
 
 ```sh
 make check
 ```
 
-Run the local load check against PostgreSQL and Redis:
+Reproduce the results:
 
 ```sh
-go run ./cmd/loadcheck -runs 10 -workers 2 -timeout 60s
+scripts/local_failure.sh       # 100 tasks per scenario
+scripts/local_failure.sh 250   # 1,000 tasks per scenario
+scripts/local_benchmark.sh     # about 15 minutes
 ```
 
-The load check creates a diamond-shaped workflow, starts in-process workers and
-prints workflow completions, failures, attempts, retries, dead letters and
-outbox backlog. It uses a dedicated Redis stream based on `QUEUE_STREAM_NAME`
-unless `-stream` is provided.
+## Project Structure
 
-Run the deterministic Recallify workflow:
+| Folder | Contents |
+| --- | --- |
+| `cmd/api`, `cmd/worker` | The two programs you run |
+| `cmd/bench` | Benchmarks and crash tests |
+| `cmd/recallify`, `cmd/incidentreport` | Example workflow, and a report on one run |
+| `internal/workflow` | Workflow rules and PostgreSQL queries |
+| `internal/scheduler`, `internal/queue` | Task queueing, outbox publishing and Redis Streams |
+| `internal/worker` | Task execution, heartbeats and retries |
+| `migrations` | Database schema |
 
-```sh
-go run ./cmd/recallify -runs 2 -workers 2 -timeout 90s
-```
-
-Run local benchmark scripts:
-
-```sh
-scripts/local_baseline.sh
-scripts/local_scaling.sh
-```
-
-The scripts start PostgreSQL and Redis with Docker Compose, run loadcheck and
-Recallify fake-mode workloads, write JSON summaries under
-`benchmarks/local/results/`, then stop those services. Current local results
-are summarized in [Local benchmarks](benchmarks/local/README.md).
-
-Inspect a workflow run using PostgreSQL evidence plus optional Redis and API
-metrics context:
-
-```sh
-go run ./cmd/incidentreport -run <workflow-run-id> \
-  -metrics-url http://localhost:8081/metrics
-```
-
-## Configuration
-
-The API loads configuration from the environment. During local development,
-values can be provided through `.env`.
-
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `APP_ENV` | No | `development` | Runtime environment name. |
-| `HTTP_PORT` | No | `8080` | API listen port. |
-| `DATABASE_URL` | Yes | None | PostgreSQL connection string. |
-| `REDIS_ADDR` | No | `localhost:6379` | Redis address used by the queue publisher and worker consumer. |
-| `QUEUE_STREAM_NAME` | No | `goflow:tasks` | Redis stream used for task messages. |
-| `WORKER_ID` | No | Generated | Worker consumer name used for Redis consumer groups and task-run claims. |
-| `QUEUE_CONSUMER_GROUP` | No | `goflow-workers` | Redis consumer group used by workers. |
-| `QUEUE_BLOCK_TIMEOUT` | No | `1s` | Blocking read timeout for worker Redis reads. |
-| `QUEUE_READ_COUNT` | No | `1` | Maximum messages read per worker Redis read. |
-| `WORKER_LEASE_DURATION` | No | `30s` | Time a worker owns a claimed task before it is recoverable. |
-| `WORKER_HEARTBEAT_INTERVAL` | No | `10s` | Interval for extending active task-run leases. Must be shorter than `WORKER_LEASE_DURATION`. |
-| `WORKER_RECOVERY_INTERVAL` | No | `30s` | Interval for recovering expired task-run leases. |
-| `WORKER_METRICS_PORT` | No | Empty | Worker metrics listen port. Empty disables the worker metrics HTTP server. |
-
-The provided `.env.example` points at the local Docker Compose PostgreSQL
-instance on port `5433` and Redis on port `6379`. It also sets `HTTP_PORT=8081`,
-which overrides the code default during local development.
-
-## API Endpoints
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/health` | Returns basic API liveness information. |
-| `GET` | `/ready` | Checks whether the API can reach PostgreSQL. |
-| `GET` | `/metrics` | Returns process-local Prometheus text metrics. |
-| `POST` | `/workflows` | Creates a reusable workflow definition. |
-| `POST` | `/workflows/{workflowID}/tasks` | Creates a task definition inside a workflow. |
-| `POST` | `/workflows/{workflowID}/dependencies` | Creates a dependency between two tasks in a workflow. |
-| `POST` | `/workflows/{workflowID}/runs` | Creates a workflow run and one pending task run per task. |
-| `GET` | `/workflows/{workflowID}/runs/{workflowRunID}` | Gets workflow-run status, input and output. |
-| `GET` | `/workflows/{workflowID}/runs/{workflowRunID}/task-runs` | Lists task runs for a workflow run. |
-| `GET` | `/workflows/{workflowID}/runs/{workflowRunID}/task-runs/{taskRunID}/attempts` | Lists attempts and failure reasons for a task run. |
-| `POST` | `/demos/recallify/runs` | Creates and queues a Recallify demo workflow against a supplied backend URL. |
-
-Example local workflow run:
-
-```sh
-API=http://localhost:8081
-
-curl -sS -X POST "$API/workflows" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"demo"}'
-
-WORKFLOW_ID=<id from workflow response>
-
-curl -sS -X POST "$API/workflows/$WORKFLOW_ID/tasks" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"hello","executor_type":"log","config":{"message":"hello from GoFlow"}}'
-
-curl -sS -X POST "$API/workflows/$WORKFLOW_ID/runs" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: demo-run-1' \
-  -d '{"input":{"source":"readme"}}'
-
-RUN_ID=<id from workflow run response>
-
-curl -sS "$API/workflows/$WORKFLOW_ID/runs/$RUN_ID"
-```
-
-API errors use a consistent JSON shape:
-
-```json
-{
-  "error": "validation_error",
-  "message": "request failed validation",
-  "request_id": "request-id"
-}
-```
-
-The API echoes `X-Request-ID` when provided and generates one when it is
-missing. Request logs include method, path, status, duration and request ID.
-
-Metrics are exposed by the API process:
-
-```sh
-curl -sS "$API/metrics" | rg 'goflow_outbox_pending|goflow_task_runs_running|goflow_worker_lease_recoveries_total'
-```
-
-When `WORKER_METRICS_PORT` is set, the worker exposes `GET /metrics` and
-`GET /health` on that port.
-
-Run local Prometheus and Grafana:
-
-```sh
-WORKER_METRICS_PORT=9091 make worker
-make observability-up
-```
-
-Prometheus listens on `http://localhost:9090`. Grafana listens on
-`http://localhost:3000` and provisions the `GoFlow Local` dashboard.
+Run `make hooks` once to enable the [pre-commit](https://pre-commit.com) checks.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Local benchmarks](benchmarks/local/README.md)
-- [Failure model](docs/failure-model.md)
-- [Operations checks](docs/operations.md)
-- [Recallify workflow](docs/recallify-workflow.md)
+- [Architecture](docs/architecture.md): database schema, state diagrams, DAG validation and API endpoints
+- [Failure model](docs/failure-model.md): retries, leases and recovery
+- [Operations](docs/operations.md): configuration, migrations, metrics and troubleshooting
+- [Benchmarks](benchmarks/local/README.md) and [crash tests](benchmarks/local/failure-report.md)
 - [Test strategy](docs/test-strategy.md)
+- [Example workflow: Recallify](docs/recallify-workflow.md)
 - [AI-assisted development](docs/ai-assisted-development.md)
-- [ADR-002: Use Redis Streams for the Initial Task Queue](docs/adr/ADR-002-redis-streams-task-queue.md)
 
-## Planned Features
+Design decisions:
 
-- Broader idempotency cleanup and retention policy
-- Manual dead-letter replay
-- Periodic due-retry scanning from the worker command
-- Failure benchmark script and benchmark report generator
-
-## Development Principles
-
-- PostgreSQL is the authoritative source of workflow state.
-- Redis Streams carries task-delivery messages, not authoritative workflow state.
-- Task delivery uses at-least-once semantics.
-- Duplicate delivery must not create duplicate logical side effects.
-- Failure handling must be observable and testable.
-- Architectural decisions should be documented through ADRs.
+- [ADR-001: Separate workflow definitions from execution state](docs/adr/ADR-001-workflow-definitions-and-execution-runs.md)
+- [ADR-002: Use Redis Streams for the task queue](docs/adr/ADR-002-redis-streams-task-queue.md)
+- [ADR-003: Lease outbox claims and tag them with a token](docs/adr/ADR-003-outbox-leases-and-claim-tokens.md)
+- [ADR-004: Reclaim pending messages](docs/adr/ADR-004-pending-message-reclaim.md)
+- [ADR-005: Reconcile unfinished workflow runs](docs/adr/ADR-005-workflow-reconciliation.md)

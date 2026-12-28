@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Hyowon-A/goflow/internal/fault"
 	"github.com/Hyowon-A/goflow/internal/queue"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 )
@@ -97,6 +98,11 @@ func (s *Service) ProcessOne(ctx context.Context) error {
 	message, err := s.consumer.ReceiveTask(ctx)
 	if err != nil {
 		return err
+	}
+
+	fault.Point("after_receive")
+	if message.Reclaimed {
+		s.incMetric("goflow_worker_messages_reclaimed_total")
 	}
 
 	_, err = s.claimer.ClaimTaskRun(ctx, workflow.ClaimTaskRunInput{
@@ -272,7 +278,7 @@ func (s *Service) handleUnclaimableTaskRun(ctx context.Context, message queue.Re
 	}
 
 	switch status {
-	case workflow.TaskRunStatusRunning, workflow.TaskRunStatusCompleted, workflow.TaskRunStatusFailed, workflow.TaskRunStatusDeadLetter:
+	case workflow.TaskRunStatusRunning, workflow.TaskRunStatusRetryWait, workflow.TaskRunStatusCompleted, workflow.TaskRunStatusFailed, workflow.TaskRunStatusDeadLetter:
 		slog.InfoContext(ctx, "duplicate_task_message",
 			slog.String("workflow_id", message.WorkflowID),
 			slog.String("workflow_run_id", message.WorkflowRunID),
@@ -283,6 +289,7 @@ func (s *Service) handleUnclaimableTaskRun(ctx context.Context, message queue.Re
 			slog.String("status", string(status)),
 			slog.String("reason", "not_claimable"),
 		)
+		s.incMetric("goflow_worker_duplicate_messages_total")
 		return s.ackTask(ctx, message.MessageID)
 	default:
 		return workflow.ErrTaskRunNotClaimable

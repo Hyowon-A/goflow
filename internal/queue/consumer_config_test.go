@@ -24,9 +24,6 @@ func TestDefaultConsumerConfig(t *testing.T) {
 	if cfg.BlockTimeout <= 0 {
 		t.Fatalf("expected positive block timeout, got %s", cfg.BlockTimeout)
 	}
-	if cfg.Count != 1 {
-		t.Fatalf("expected default count 1, got %d", cfg.Count)
-	}
 }
 
 func TestDefaultConsumerConfigGeneratesDistinctConsumerNames(t *testing.T) {
@@ -48,7 +45,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 		GroupName:    "goflow-workers",
 		ConsumerName: "worker-1",
 		BlockTimeout: time.Second,
-		Count:        1,
 	}
 
 	tests := []struct {
@@ -62,7 +58,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				GroupName:    valid.GroupName,
 				ConsumerName: valid.ConsumerName,
 				BlockTimeout: valid.BlockTimeout,
-				Count:        valid.Count,
 			},
 		},
 		{
@@ -72,7 +67,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				GroupName:    valid.GroupName,
 				ConsumerName: valid.ConsumerName,
 				BlockTimeout: valid.BlockTimeout,
-				Count:        valid.Count,
 			},
 		},
 		{
@@ -82,7 +76,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				StreamName:   valid.StreamName,
 				ConsumerName: valid.ConsumerName,
 				BlockTimeout: valid.BlockTimeout,
-				Count:        valid.Count,
 			},
 		},
 		{
@@ -92,7 +85,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				StreamName:   valid.StreamName,
 				GroupName:    valid.GroupName,
 				BlockTimeout: valid.BlockTimeout,
-				Count:        valid.Count,
 			},
 		},
 		{
@@ -102,17 +94,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				StreamName:   valid.StreamName,
 				GroupName:    valid.GroupName,
 				ConsumerName: valid.ConsumerName,
-				Count:        valid.Count,
-			},
-		},
-		{
-			name: "zero count",
-			cfg: ConsumerConfig{
-				Addr:         valid.Addr,
-				StreamName:   valid.StreamName,
-				GroupName:    valid.GroupName,
-				ConsumerName: valid.ConsumerName,
-				BlockTimeout: valid.BlockTimeout,
 			},
 		},
 		{
@@ -123,7 +104,6 @@ func TestConsumerConfigValidateRejectsMissingValues(t *testing.T) {
 				GroupName:    " ",
 				ConsumerName: " ",
 				BlockTimeout: valid.BlockTimeout,
-				Count:        valid.Count,
 			},
 		},
 	}
@@ -145,7 +125,6 @@ func TestConsumerConfigValidateAcceptsCompleteConfig(t *testing.T) {
 		GroupName:    "goflow-workers",
 		ConsumerName: "worker-1",
 		BlockTimeout: time.Second,
-		Count:        1,
 	}
 
 	if err := cfg.Validate(); err != nil {

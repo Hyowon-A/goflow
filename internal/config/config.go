@@ -22,7 +22,6 @@ type Config struct {
 	WorkerID                string
 	QueueConsumerGroup      string
 	QueueBlockTimeout       time.Duration
-	QueueReadCount          int
 	WorkerLeaseDuration     time.Duration
 	WorkerHeartbeatInterval time.Duration
 	WorkerRecoveryInterval  time.Duration
@@ -35,10 +34,6 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	queueReadCount, err := getPositiveIntEnv("QUEUE_READ_COUNT", 1)
-	if err != nil {
-		return Config{}, err
-	}
 	workerLeaseDuration, err := getDurationEnv("WORKER_LEASE_DURATION", 30*time.Second)
 	if err != nil {
 		return Config{}, err
@@ -64,7 +59,6 @@ func Load() (Config, error) {
 		WorkerID:                getEnv("WORKER_ID", defaultWorkerID),
 		QueueConsumerGroup:      getEnv("QUEUE_CONSUMER_GROUP", "goflow-workers"),
 		QueueBlockTimeout:       queueBlockTimeout,
-		QueueReadCount:          queueReadCount,
 		WorkerLeaseDuration:     workerLeaseDuration,
 		WorkerHeartbeatInterval: workerHeartbeatInterval,
 		WorkerRecoveryInterval:  workerRecoveryInterval,
@@ -121,18 +115,4 @@ func getDurationEnv(key string, fallback time.Duration) (time.Duration, error) {
 	}
 
 	return duration, nil
-}
-
-func getPositiveIntEnv(key string, fallback int) (int, error) {
-	value := os.Getenv(key)
-	if value == "" {
-		return fallback, nil
-	}
-
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("%s must be a positive integer", key)
-	}
-
-	return parsed, nil
 }

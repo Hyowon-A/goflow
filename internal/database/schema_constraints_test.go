@@ -9,17 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-const (
-	defaultTestDatabaseURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disable"
-	migrationPath          = "../../migrations/001_initial_schema.up.sql"
-	idempotencyPath        = "../../migrations/002_workflow_run_idempotency.up.sql"
-	outboxPath             = "../../migrations/003_task_outbox_events.up.sql"
-	leasePath              = "../../migrations/004_task_run_lease.up.sql"
 )
 
 const (
@@ -49,13 +42,13 @@ func TestMain(m *testing.M) {
 
 // testPool returns a shared connection pool for the live schema-constraint
 // tests, bootstrapping the schema on first use. Tests skip instead of
-// failing when no database is reachable, since this repo has no CI wiring
-// and running one requires `make postgres-up`.
+// failing when no database is reachable; run `make postgres-up` locally.
+// CI starts PostgreSQL before running the tests.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	poolOnce.Do(func() {
-		sharedPool, poolErr = setupTestDatabase(context.Background())
+		sharedPool, poolErr = testdb.Open(context.Background(), "database")
 	})
 
 	if poolErr != nil {
@@ -63,195 +56,6 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	}
 
 	return sharedPool
-}
-
-func setupTestDatabase(ctx context.Context) (*pgxpool.Pool, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = defaultTestDatabaseURL
-	}
-
-	pool, err := Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, err
-	}
-
-	var schemaApplied bool
-	err = pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = 'workflows'
-		)
-	`).Scan(&schemaApplied)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	if !schemaApplied {
-		migrationSQL, err := os.ReadFile(migrationPath)
-		if err != nil {
-			pool.Close()
-			return nil, err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			pool.Close()
-			return nil, err
-		}
-	}
-	if err := ensureIdempotencySchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	if err := ensureOutboxSchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	if err := ensureLeaseSchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	return pool, nil
-}
-
-func ensureIdempotencySchema(ctx context.Context, pool *pgxpool.Pool) error {
-	var columnExists bool
-	err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public'
-				AND table_name = 'workflow_runs'
-				AND column_name = 'idempotency_key'
-		)
-	`).Scan(&columnExists)
-	if err != nil {
-		return err
-	}
-	if !columnExists {
-		migrationSQL, err := os.ReadFile(idempotencyPath)
-		if err != nil {
-			return err
-		}
-		_, err = pool.Exec(ctx, string(migrationSQL))
-		return err
-	}
-
-	if _, err := pool.Exec(ctx, `
-		CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_runs_idempotency
-			ON workflow_runs (workflow_id, idempotency_key)
-			WHERE idempotency_key IS NOT NULL
-	`); err != nil {
-		return err
-	}
-
-	var constraintExists bool
-	err = pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_constraint
-			WHERE conname = 'chk_workflow_runs_idempotency_hash'
-		)
-	`).Scan(&constraintExists)
-	if err != nil || constraintExists {
-		return err
-	}
-	_, err = pool.Exec(ctx, `
-		ALTER TABLE workflow_runs
-			ADD CONSTRAINT chk_workflow_runs_idempotency_hash
-			CHECK (idempotency_key IS NULL OR request_hash IS NOT NULL)
-	`)
-	return err
-}
-
-func ensureOutboxSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	var tableExists bool
-	err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public'
-				AND table_name = 'task_outbox_events'
-		)
-	`).Scan(&tableExists)
-	if err != nil || tableExists {
-		if err != nil {
-			return err
-		}
-		return ensureOutboxClaimSchema(ctx, pool)
-	}
-
-	migrationSQL, err := os.ReadFile(outboxPath)
-	if err != nil {
-		return err
-	}
-	_, err = pool.Exec(ctx, string(migrationSQL))
-	return err
-}
-
-func ensureOutboxClaimSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
-		ALTER TABLE task_outbox_events
-			DROP CONSTRAINT IF EXISTS chk_task_outbox_events_status;
-		ALTER TABLE task_outbox_events
-			ADD CONSTRAINT chk_task_outbox_events_status
-			CHECK (status IN ('pending', 'publishing', 'published'));
-		DROP INDEX IF EXISTS uq_task_outbox_events_unpublished_task_run;
-		CREATE UNIQUE INDEX uq_task_outbox_events_unpublished_task_run
-			ON task_outbox_events (task_run_id, event_type)
-			WHERE status <> 'published';
-	`)
-	return err
-}
-
-func ensureLeaseSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	var columnExists bool
-	err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public'
-				AND table_name = 'task_runs'
-				AND column_name = 'lease_expires_at'
-		)
-	`).Scan(&columnExists)
-	if err != nil {
-		return err
-	}
-	if !columnExists {
-		migrationSQL, err := os.ReadFile(leasePath)
-		if err != nil {
-			return err
-		}
-		_, err = pool.Exec(ctx, string(migrationSQL))
-		return err
-	}
-
-	_, err = pool.Exec(ctx, `
-		DO $$
-		BEGIN
-			IF EXISTS (
-				SELECT 1 FROM information_schema.columns
-				WHERE table_schema = 'public'
-					AND table_name = 'task_runs'
-					AND column_name = 'last_hearbeat_at'
-			) AND NOT EXISTS (
-				SELECT 1 FROM information_schema.columns
-				WHERE table_schema = 'public'
-					AND table_name = 'task_runs'
-					AND column_name = 'last_heartbeat_at'
-			) THEN
-				ALTER TABLE task_runs RENAME COLUMN last_hearbeat_at TO last_heartbeat_at;
-			END IF;
-		END $$;
-		ALTER TABLE task_runs
-			ADD COLUMN IF NOT EXISTS locked_by TEXT,
-			ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
-			ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMPTZ;
-		DROP INDEX IF EXISTS idx_task_runs_expired;
-		CREATE INDEX idx_task_runs_expired
-			ON task_runs (lease_expires_at, id)
-			WHERE status = 'running'
-				AND lease_expires_at IS NOT NULL;
-	`)
-	return err
 }
 
 // beginTx opens a transaction that is always rolled back at the end of the
@@ -636,7 +440,7 @@ func TestValidInserts_SameTaskNameAcrossDifferentWorkflows(t *testing.T) {
 	}
 
 	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE name = 'extract'`).Scan(&count); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE name = 'extract' AND workflow_id IN ($1, $2)`, workflowAID, workflowBID).Scan(&count); err != nil {
 		t.Fatalf("count same-name tasks: %v", err)
 	}
 	if count != 2 {

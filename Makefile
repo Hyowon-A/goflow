@@ -1,10 +1,14 @@
-.PHONY: postgres-up postgres-down redis-up api worker test fmt vet check observability-up observability-down # Tells make that these names are commands, not files.
+.PHONY: postgres-up postgres-down redis-up migrate api worker test fmt vet check observability-up observability-down hooks # Tells make that these names are commands, not files.
 
 postgres-up:
 	docker compose up -d postgres
 
 postgres-down:
 	docker compose down
+
+# For an empty database. Existing ones need only the files they are missing.
+migrate:
+	cat migrations/*.up.sql | docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U goflow -d goflow
 
 api:
 	go run ./cmd/api
@@ -22,6 +26,9 @@ vet:
 	go vet ./...
 
 check: fmt vet test
+
+hooks:
+	pre-commit install
 
 redis-up:
 	docker compose up -d redis

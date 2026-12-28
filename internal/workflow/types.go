@@ -133,14 +133,17 @@ type TaskOutboxEvent struct {
 	TaskRunID     string
 	AttemptCount  int
 	Status        string
+	ClaimToken    string
 }
 
 type MarkTaskOutboxEventPublishedInput struct {
 	EventID        string
+	ClaimToken     string
 	RedisMessageID string
 }
 
 type RecordTaskOutboxEventFailureInput struct {
-	EventID   string
-	LastError string
+	EventID    string
+	ClaimToken string
+	LastError  string
 }
