@@ -147,7 +147,12 @@ func runWorker(ctx context.Context, cfg config.Config, executors worker.Executor
 	every(cfg.QueueBlockTimeout, "retry queueing", func(ctx context.Context) error {
 		return schedulerService.QueueDueRetryTaskRuns(ctx, time.Now())
 	})
-	every(cfg.WorkerRecoveryInterval, "lease recovery", schedulerService.RecoverExpiredRunningTaskRuns)
+	every(cfg.WorkerRecoveryInterval, "recovery", func(ctx context.Context) error {
+		return errors.Join(
+			schedulerService.RecoverExpiredRunningTaskRuns(ctx),
+			schedulerService.ReconcileWorkflowRuns(ctx),
+		)
+	})
 
 	log.Printf(
 		"starting GoFlow worker id=%s stream=%s group=%s",

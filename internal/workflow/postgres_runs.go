@@ -14,6 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// ponytail: 100 per sweep; runs that keep failing could crowd out newer ones, add
+// a cursor if that ever happens.
+const stalledWorkflowRunLimit = 100
+
 func (r *PostgresRepository) CreateWorkflowRun(ctx context.Context, workflowID string, input CreateWorkflowRunInput) (WorkflowRun, error) {
 	workflowRunID := uuid.NewString()
 	idempotencyKey := strings.TrimSpace(input.IdempotencyKey)
@@ -773,6 +777,55 @@ func (r *PostgresRepository) QueueDueRetryTaskRuns(ctx context.Context, now time
 	}
 
 	return taskRuns, nil
+}
+
+// ListStalledWorkflowRuns finds unfinished runs that have work to do right now:
+// a runnable task never queued, or an outcome never recorded. A healthy run can
+// match for a moment, so callers must act idempotently.
+func (r *PostgresRepository) ListStalledWorkflowRuns(ctx context.Context) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT wr.id::text
+		FROM workflow_runs wr
+		WHERE wr.status IN ($1, $2)
+			AND (
+				EXISTS (
+					SELECT 1 FROM task_runs tr
+					WHERE tr.workflow_run_id = wr.id AND tr.status = $3
+				)
+				OR (
+					EXISTS (SELECT 1 FROM task_runs tr WHERE tr.workflow_run_id = wr.id)
+					AND NOT EXISTS (
+						SELECT 1 FROM task_runs tr
+						WHERE tr.workflow_run_id = wr.id AND tr.status <> $4
+					)
+				)
+				OR EXISTS (
+					SELECT 1 FROM task_runs tr
+					WHERE tr.workflow_run_id = wr.id
+						AND tr.status = $5
+						AND NOT EXISTS (
+							SELECT 1
+							FROM task_dependencies d
+							LEFT JOIN task_runs pred
+								ON pred.workflow_run_id = wr.id
+								AND pred.task_id = d.predecessor_task_id
+							WHERE d.workflow_id = wr.workflow_id
+								AND d.successor_task_id = tr.task_id
+								AND (pred.id IS NULL OR pred.status <> $4)
+						)
+				)
+			)
+		ORDER BY wr.created_at, wr.id
+		LIMIT $6
+	`, WorkflowRunStatusPending, WorkflowRunStatusRunning, TaskRunStatusDeadLetter, TaskRunStatusCompleted, TaskRunStatusPending, stalledWorkflowRunLimit)
+	if err != nil {
+		return nil, fmt.Errorf("list stalled workflow runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scan stalled workflow runs: %w", err)
+	}
+	return ids, nil
 }
 
 func (r *PostgresRepository) FinalizeWorkflowRun(ctx context.Context, workflowRunID string) (WorkflowRun, bool, error) {

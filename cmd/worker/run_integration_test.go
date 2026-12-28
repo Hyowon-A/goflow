@@ -267,3 +267,18 @@ func TestReclaimedMessageDoesNotRerunTaskWithLiveLease(t *testing.T) {
 		t.Fatalf("expected one execution, got %d", got)
 	}
 }
+
+func TestWorkerFailsRunWhenCrashesExhaustAttempts(t *testing.T) {
+	h := newWorkerHarness(t)
+	runID := h.submit("ok", 0)
+	// A worker claimed the only attempt and died; its lease has expired.
+	if _, err := workerPool.Exec(context.Background(), `
+		UPDATE task_runs SET status = 'running', attempt_count = 1, locked_by = 'dead-worker',
+			started_at = now(), lease_expires_at = now() - interval '1 second'
+		WHERE workflow_run_id = $1
+	`, runID); err != nil {
+		t.Fatal(err)
+	}
+	h.start(map[string]worker.Executor{})
+	h.waitFor(runID, "failed", "dead_letter", 1)
+}
