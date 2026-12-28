@@ -71,14 +71,25 @@ integration tests for runnable-task selection. A worker/scheduler integration
 test runs an `A -> B, C -> D` workflow with real PostgreSQL and an in-memory
 queue to prove fan-out and fan-in progress without requiring Redis. Scheduler
 tests also verify no-op scheduling logs when no task runs changed state and
-that due retry scheduling dispatches through the same outbox path when the
-scheduler service is invoked. Outbox tests cover transactional outbox row
+that due retry scheduling dispatches through the same outbox path. Outbox tests cover transactional outbox row
 creation, concurrent claiming, publish failure retry visibility, and
 crash-before-publish recovery with a fake publisher.
 Expired-lease recovery tests cover requeueing with attempts remaining,
 dead-lettering exhausted task runs, failing the open attempt with
 `lease_expired`, concurrent recovery loops with `SKIP LOCKED`, outbox creation
 for recovered queued work, and claiming recovered tasks by a different worker.
+Reconciliation tests run three recovery loops at once for each crash point in a
+diamond workflow.
+
+Worker process tests in `cmd/worker` run the real worker loop with PostgreSQL and
+Redis, and never call the scheduler themselves. They cover automatic retries,
+scheduling during a long task, taking over from a worker that died before claiming,
+and failing a run whose attempts were used up by crashes.
+
+`cmd/bench` is not part of `go test`. It starts the real API and worker binaries;
+`scripts/local_failure.sh` uses it to kill workers and `scripts/local_benchmark.sh`
+to measure throughput. Crash points exist only in builds with the `faultinject` tag.
+
 Load-check tests cover flag validation, summary rendering and invariant checks
 without requiring PostgreSQL or Redis.
 
@@ -227,7 +238,10 @@ Run the retry-focused packages:
 go test ./internal/workflow ./internal/worker ./internal/scheduler -v
 ```
 
-Some integration tests require local PostgreSQL. Start it with:
+Each package that needs PostgreSQL creates its own `goflow_test_*` database from
+`migrations/` (see `internal/testdb`), so packages can run in parallel and the
+development database is not touched. These tests skip when PostgreSQL is not
+running. Start it with:
 
 ```sh
 make postgres-up

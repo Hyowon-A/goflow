@@ -297,7 +297,8 @@ Worker consumers use Redis consumer groups. A worker creates the configured
 group idempotently with `XGROUP CREATE ... MKSTREAM`, then reads new messages
 with `XREADGROUP` using the worker ID as the Redis consumer name. Empty reads
 return a stable no-message result so workers can poll while still respecting
-shutdown.
+shutdown. The group is created at `0`, so tasks published before the first worker
+starts are still delivered. Existing groups keep their position.
 
 ```mermaid
 flowchart TD
@@ -361,8 +362,8 @@ flowchart TD
     Complete -->|lost lease or stale attempt| NoAck
     Ack --> Removed[Redis pending entry removed]
     Claim -->|fails| Status[Load current task-run status]
-    Status -->|running/completed/failed/dead_letter| AckDuplicate[XACK duplicate]
-    Status -->|missing/error/pending/retry_wait| NoAck[No XACK]
+    Status -->|running/retry_wait/completed/failed/dead_letter| AckDuplicate[XACK duplicate]
+    Status -->|missing/error/pending| NoAck[No XACK]
 ```
 
 Retry policy lives on task config under `retry`. Supported fields are
@@ -386,8 +387,9 @@ logs `workflow_run_finalized` when the workflow-run status changes.
 If the claim fails, the worker checks PostgreSQL before acknowledging. Messages
 for task runs already `running`, `completed`, `failed` or `dead_letter` are
 harmless duplicates and are acknowledged without creating another attempt.
-Unknown task runs, ambiguous lookup failures and non-ready states remain
-pending. If completion persistence fails, the worker also leaves the message
+A `retry_wait` task run is handled the same way, because its retry gets a new
+message. Unknown task runs, ambiguous lookup failures and `pending` task runs
+remain pending in Redis. Malformed messages are logged and acknowledged. If completion persistence fails, the worker also leaves the message
 pending so the task is not acknowledged before PostgreSQL records the outcome.
 Acknowledged duplicate messages emit `duplicate_task_message` with workflow,
 task, Redis message, worker, status and reason fields.
@@ -407,7 +409,12 @@ Built-in executors are intentionally small:
 | `log` | Logs a message from task config or task-run input and returns it as output. |
 | `random_fail` | Fails based on `failure_probability`; useful for failure-path testing. |
 
-Redis pending-message recovery and manual dead-letter replay remain future work.
+A worker that dies before its database claim leaves its message pending in Redis.
+Other workers take over messages idle for longer than `WORKER_LEASE_DURATION` with
+`XAUTOCLAIM` and send them through the same claim. See
+[ADR-004](adr/ADR-004-pending-message-reclaim.md).
+
+Manual dead-letter replay remains future work.
 
 ## DAG Scheduling
 
@@ -450,13 +457,26 @@ dispatch path as DAG scheduling.
 
 The API triggers root scheduling after workflow-run creation commits. Worker
 completion can call the same scheduler path to release newly ready successors.
-The scheduler service exposes due-retry queueing, but the worker command
-currently does not run a due-retry scan itself. It does dispatch existing outbox
-rows and runs expired-lease recovery on `WORKER_RECOVERY_INTERVAL`. Recovery
+Each worker also runs three background loops, separate from task execution so a
+long task does not delay them:
+
+| Loop | Interval | Work |
+| --- | --- | --- |
+| Outbox dispatch | `QUEUE_BLOCK_TIMEOUT` | Publish pending events and expired claims |
+| Retry queueing | `QUEUE_BLOCK_TIMEOUT` | Queue `retry_wait` task runs that are due |
+| Recovery | `WORKER_RECOVERY_INTERVAL` | Recover expired task leases, then reconcile workflow runs |
+
+Lease recovery
 finds `running` task runs whose leases expired, marks the open attempt failed
 with `lease_expired`, clears lease fields, and moves the task run to `queued`
 when attempts remain or `dead_letter` when they are exhausted. Requeued
 recoveries insert task outbox rows, then use the same dispatcher path as DAG and
 retry scheduling. Synchronous dispatch is an optimization. The recovery boundary
 is the durable outbox row, so a later dispatcher pass can publish rows left
-behind by a crash or Redis outage.
+behind by a crash or Redis outage. Outbox claims have a 30 second lease and a
+token, so events held by a stopped dispatcher are published again. See
+[ADR-003](adr/ADR-003-outbox-leases-and-claim-tokens.md).
+
+Reconciliation finds unfinished runs whose next step was lost in a crash: tasks
+that are ready but not queued, or a final status that was never recorded. See
+[ADR-005](adr/ADR-005-workflow-reconciliation.md).

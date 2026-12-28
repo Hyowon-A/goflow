@@ -402,7 +402,7 @@ func (c *cluster) findAffected(ctx context.Context, worker string) (injury, erro
 	if err := c.db.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&found.at); err != nil {
 		return found, err
 	}
-	const publishing = `SELECT task_run_id || ' ' || claim_token FROM task_outbox_events WHERE status = 'publishing'`
+	const publishing = `SELECT task_run_id || ' ' || coalesce(claim_token::text, '') FROM task_outbox_events WHERE status = 'publishing'`
 	before, err := c.strings(ctx, publishing)
 	if err != nil {
 		return found, err

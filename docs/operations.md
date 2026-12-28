@@ -34,9 +34,24 @@ A completed run with no failed tasks produces no incident recommendation. The
 command does not call an LLM and does not inspect workflow input or output
 payloads.
 
+## Database Migrations
+
+There is no migration tool. `make migrate` applies every `migrations/*.up.sql` file
+to an empty database. A database created before migration 005 needs that file before the current
+API or worker can use it:
+
+```sh
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U goflow -d goflow \
+  < migrations/005_task_outbox_lease.up.sql
+```
+
 ## Failure Injection
 
-These checks are manual because they stop local services or require timing
+`scripts/local_failure.sh` kills real worker processes and checks that every task
+still finishes. It uses its own database and Redis stream. Results are in the
+[failure report](../benchmarks/local/failure-report.md).
+
+The checks below are manual because they stop local services or require timing
 around worker processes.
 
 ### Redis Unavailable During Outbox Dispatch
@@ -168,6 +183,16 @@ SELECT status, count(*)
 FROM task_outbox_events
 GROUP BY status
 ORDER BY status;
+```
+
+Outbox claims held by a stopped dispatcher:
+
+```sql
+SELECT id, task_run_id, attempt_count, lease_expires_at
+FROM task_outbox_events
+WHERE status = 'publishing'
+  AND (lease_expires_at IS NULL OR lease_expires_at <= now())
+ORDER BY created_at, id;
 ```
 
 Expired running leases:

@@ -1,0 +1,57 @@
+{
+  "options": {
+    "scenario": "after_receive",
+    "runs": 25,
+    "repeat": 1,
+    "warmup_runs": 0,
+    "workers": 12,
+    "workers_crashed": 8,
+    "concurrency": 16,
+    "task_duration_ns": 20000000,
+    "timeout_ns": 300000000000
+  },
+  "environment": {
+    "api_pool_size": "16",
+    "commit": "a99a6b1",
+    "docker": "10 CPUs, 8218034176 bytes",
+    "go": "go1.27.5",
+    "host": "darwin/arm64, 10 CPUs",
+    "postgres": "17.12",
+    "postgres_max_connections": "100",
+    "postgres_synchronous_commit": "on",
+    "worker_pool_size": "4"
+  },
+  "failure": {
+    "tasks_submitted": 100,
+    "tasks_completed": 100,
+    "tasks_dead_lettered": 0,
+    "tasks_unfinished": 0,
+    "tasks_lost": 0,
+    "runs_completed": 25,
+    "executions": 100,
+    "effects_applied": 100,
+    "repeated_writes_blocked": 0,
+    "tasks_completed_more_than_once": 0,
+    "outbox_events_claimed_more_than_once": 0,
+    "redis_pending_at_end": 0,
+    "crashes": 8,
+    "affected_tasks": 8,
+    "recovery_ms": [
+      5779.712,
+      5788.937,
+      5794.157,
+      5817.547,
+      5824.4,
+      5828.186,
+      5858.945,
+      5861.733
+    ],
+    "recovery_p50_ms": 5817.547,
+    "recovery_p95_ms": 5861.733,
+    "surviving_worker_metrics": {
+      "goflow_worker_duplicate_messages_total": 0,
+      "goflow_worker_lease_recoveries_total": 0,
+      "goflow_worker_messages_reclaimed_total": 8
+    }
+  }
+}

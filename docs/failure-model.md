@@ -118,15 +118,37 @@ sequenceDiagram
     Worker->>Redis: XACK only after completion persists
 ```
 
-The scheduler service supports the due-retry queueing step above. The worker
-command dispatches existing outbox rows and runs expired-lease recovery, but it
-does not periodically invoke the due-retry scan itself.
+Every worker runs outbox dispatch, due-retry queueing and recovery in the
+background, separately from the task it is executing.
+
+## What Happens When A Process Stops
+
+| The process stops | State left behind | Recovery |
+| --- | --- | --- |
+| API, after creating a run and before queueing its root tasks | Root tasks `pending` | Workflow reconciliation |
+| Dispatcher, after claiming an outbox event | Event `publishing`, maybe already in Redis | Published again when the 30 second claim expires |
+| Worker, after receiving a message and before claiming the task | Task `queued`, message pending in Redis | Another worker reclaims the message |
+| Worker, during execution | Task `running` with a lease | Lease recovery queues it again or dead-letters it |
+| Worker, after completing a task and before queueing the next ones | Next tasks `pending` | Workflow reconciliation |
+| Worker, after the last task and before finalizing | Run unfinished | Workflow reconciliation |
+| Worker, before `XACK` | Task finished, message pending | Another worker reclaims and acknowledges it |
+
+Recovery needs at least one running worker. A crash during execution uses up an
+attempt, so a task with the default `max_attempts` of 1 is dead-lettered.
+
+## What Is Not Guaranteed
+
+- **Exactly-once side effects.** A task can run again after a crash. Executors that
+  call external systems need their own idempotency key.
+- **Redis data loss.** If Redis loses the stream, messages already marked
+  `published` are not sent again and their tasks stay `queued`.
+- **Bounded Redis memory.** The stream is not trimmed.
 
 Duplicate queue messages are handled at the PostgreSQL claim boundary. If a
-task run is already `running`, `completed`, `failed` or `dead_letter`, the
-worker acknowledges the duplicate Redis message without creating another
-attempt. Unknown task runs, ambiguous lookup failures and non-ready states stay
-pending. Duplicate acknowledgements are logged with workflow, task, Redis
+task run is already `running`, `retry_wait`, `completed`, `failed` or
+`dead_letter`, the worker acknowledges the duplicate Redis message without creating another
+attempt. Unknown task runs, ambiguous lookup failures and `pending` task runs
+stay pending in Redis. Duplicate acknowledgements are logged with workflow, task, Redis
 message, worker and reason fields.
 
 Permanent task failures use `dead_letter` as the terminal logical task-run
@@ -177,6 +199,8 @@ Useful failure-path metrics include:
 - `goflow_worker_lease_recoveries_total`
 - `goflow_worker_late_completions_rejected_total`
 - `goflow_worker_messages_left_pending_total`
+- `goflow_worker_messages_reclaimed_total`
+- `goflow_worker_duplicate_messages_total`
 - `goflow_task_attempts_failed_total`
 - `goflow_task_runs_dead_lettered_total`
 - `goflow_workflow_runs_failed_total`
