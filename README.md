@@ -45,17 +45,7 @@ How a workflow runs, from the request to the result:
 
 When a process dies, any running worker recovers what it left behind:
 
-```mermaid
-flowchart TD
-    Crash[Process dies] --> A[Outbox event claimed,<br/>not published]
-    Crash --> B[Message received,<br/>task not claimed]
-    Crash --> C[Task running]
-    Crash --> D[Task completed,<br/>next step missing]
-    A --> A2[Claim expires,<br/>event is published again]
-    B --> B2[Idle message is reclaimed<br/>with XAUTOCLAIM]
-    C --> C2[Lease expires, task is queued again<br/>or dead-lettered]
-    D --> D2[Reconciliation queues the next tasks<br/>or finishes the run]
-```
+![Four points where a process can stop, how each is found and how the work continues](docs/images/crash-recovery.svg)
 
 ## Guarantees And Limits
 
