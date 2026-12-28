@@ -1,0 +1,109 @@
+{
+  "options": {
+    "scenario": "scale",
+    "runs": 1000,
+    "repeat": 5,
+    "warmup_runs": 100,
+    "workers": 2,
+    "workers_crashed": 0,
+    "concurrency": 16,
+    "task_duration_ns": 10000000,
+    "timeout_ns": 1800000000000
+  },
+  "environment": {
+    "api_pool_size": "16",
+    "commit": "94e6f15",
+    "docker": "10 CPUs, 8218034176 bytes",
+    "go": "go1.27.5",
+    "host": "darwin/arm64, 10 CPUs",
+    "postgres": "17.12",
+    "postgres_max_connections": "100",
+    "postgres_synchronous_commit": "on",
+    "worker_pool_size": "4"
+  },
+  "repetitions": [
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 46.374658,
+      "workflows_per_second": 21.563501341616366,
+      "p50_ms": 725.125,
+      "p95_ms": 819.7641,
+      "p99_ms": 849.86406,
+      "median_task_queue_wait_ms": 227.8445,
+      "median_task_attempt_ms": 14.245
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 46.335989,
+      "workflows_per_second": 21.58149683607703,
+      "p50_ms": 726.5105,
+      "p95_ms": 803.73685,
+      "p99_ms": 827.07728,
+      "median_task_queue_wait_ms": 226.576,
+      "median_task_attempt_ms": 14.311
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 47.297937,
+      "workflows_per_second": 21.14257118656148,
+      "p50_ms": 749.363,
+      "p95_ms": 817.8331499999999,
+      "p99_ms": 837.2788400000001,
+      "median_task_queue_wait_ms": 232.49200000000002,
+      "median_task_attempt_ms": 14.339
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 49.225103,
+      "workflows_per_second": 20.314838142644415,
+      "p50_ms": 773.9915000000001,
+      "p95_ms": 878.8453000000001,
+      "p99_ms": 895.2338199999999,
+      "median_task_queue_wait_ms": 239.079,
+      "median_task_attempt_ms": 14.4795
+    },
+    {
+      "submitted": 1000,
+      "completed": 1000,
+      "seconds": 47.665906,
+      "workflows_per_second": 20.979355768460586,
+      "p50_ms": 749.3985,
+      "p95_ms": 806.80815,
+      "p99_ms": 888.74512,
+      "median_task_queue_wait_ms": 232.8265,
+      "median_task_attempt_ms": 14.337
+    }
+  ],
+  "median": {
+    "submitted": 1000,
+    "completed": 1000,
+    "seconds": 47.297937,
+    "workflows_per_second": 21.14257118656148,
+    "p50_ms": 749.363,
+    "p95_ms": 817.8331499999999,
+    "p99_ms": 849.86406,
+    "median_task_queue_wait_ms": 232.49200000000002,
+    "median_task_attempt_ms": 14.337
+  },
+  "usage": {
+    "api_cpu_seconds": 7.691467,
+    "measured_seconds": 237.042123625,
+    "total_worker_cpu_seconds": 57.95017
+  },
+  "active_db_sessions_by_wait": {
+    "Client:ClientRead": 271,
+    "IO:DataFileExtend": 1,
+    "IO:WalSync": 271,
+    "IO:WalWrite": 7,
+    "LWLock:BufferContent": 1,
+    "LWLock:WALWrite": 26,
+    "Lock:transactionid": 17,
+    "Timeout:VacuumDelay": 3,
+    "running": 481,
+    "samples": 2370
+  }
+}
