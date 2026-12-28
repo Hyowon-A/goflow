@@ -37,15 +37,7 @@ scaling.
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    Client --> API[GoFlow API]
-    API --> Postgres[(PostgreSQL)]
-    Postgres --> Outbox[Task outbox]
-    Outbox --> Redis[(Redis Streams)]
-    Redis --> Workers[Worker pool]
-    Workers --> Postgres
-```
+![Client, GoFlow API, PostgreSQL, Redis Streams and Go workers](docs/images/system-architecture.svg)
 
 A task that runs normally:
 
