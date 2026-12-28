@@ -2,16 +2,14 @@ package recallify
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/Hyowon-A/goflow/internal/database"
 	"github.com/Hyowon-A/goflow/internal/queue"
 	"github.com/Hyowon-A/goflow/internal/scheduler"
+	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/Hyowon-A/goflow/internal/worker"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -171,18 +169,7 @@ func createDay18RecallifyWorkflow(t *testing.T, service *workflow.Service) (work
 func recallifyIntegrationTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	recallifyTestPoolOnce.Do(func() {
-		databaseURL := os.Getenv("DATABASE_URL")
-		if databaseURL == "" {
-			databaseURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disable"
-		}
-		recallifyTestPool, recallifyTestPoolErr = database.Connect(context.Background(), databaseURL)
-		if recallifyTestPoolErr == nil {
-			var schemaExists bool
-			recallifyTestPoolErr = recallifyTestPool.QueryRow(context.Background(), `SELECT to_regclass('public.workflows') IS NOT NULL`).Scan(&schemaExists)
-			if recallifyTestPoolErr == nil && !schemaExists {
-				recallifyTestPoolErr = errors.New("database schema is not applied")
-			}
-		}
+		recallifyTestPool, recallifyTestPoolErr = testdb.Open(context.Background(), "recallify")
 	})
 	if recallifyTestPoolErr != nil {
 		t.Skipf("postgres not available for Recallify workflow integration test (run `make postgres-up`): %v", recallifyTestPoolErr)

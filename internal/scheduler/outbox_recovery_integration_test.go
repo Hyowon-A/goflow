@@ -8,17 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hyowon-A/goflow/internal/database"
+	"github.com/Hyowon-A/goflow/internal/testdb"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-const (
-	defaultSchedulerOutboxTestDatabaseURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disable"
-	schedulerOutboxMigrationPath          = "../../migrations/001_initial_schema.up.sql"
-	schedulerOutboxIdempotencyPath        = "../../migrations/002_workflow_run_idempotency.up.sql"
-	schedulerOutboxTablePath              = "../../migrations/003_task_outbox_events.up.sql"
 )
 
 var (
@@ -73,104 +66,12 @@ func schedulerOutboxTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	schedulerOutboxPoolOnce.Do(func() {
-		schedulerOutboxShared, schedulerOutboxPoolErr = setupSchedulerOutboxTestDatabase(context.Background())
+		schedulerOutboxShared, schedulerOutboxPoolErr = testdb.Open(context.Background(), "scheduler")
 	})
 	if schedulerOutboxPoolErr != nil {
 		t.Skipf("postgres not available for Day 11 outbox recovery tests (run `make postgres-up`): %v", schedulerOutboxPoolErr)
 	}
 	return schedulerOutboxShared
-}
-
-func setupSchedulerOutboxTestDatabase(ctx context.Context) (*pgxpool.Pool, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = defaultSchedulerOutboxTestDatabaseURL
-	}
-
-	pool, err := database.Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureSchedulerOutboxSchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return pool, nil
-}
-
-func ensureSchedulerOutboxSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	var workflowsExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = 'workflows'
-		)
-	`).Scan(&workflowsExists); err != nil {
-		return err
-	}
-	if !workflowsExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxMigrationPath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	var idempotencyExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public'
-				AND table_name = 'workflow_runs'
-				AND column_name = 'idempotency_key'
-		)
-	`).Scan(&idempotencyExists); err != nil {
-		return err
-	}
-	if !idempotencyExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxIdempotencyPath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	var outboxExists bool
-	if err := pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public'
-				AND table_name = 'task_outbox_events'
-		)
-	`).Scan(&outboxExists); err != nil {
-		return err
-	}
-	if !outboxExists {
-		migrationSQL, err := os.ReadFile(schedulerOutboxTablePath)
-		if err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-			return err
-		}
-	}
-
-	_, err := pool.Exec(ctx, `
-		ALTER TABLE task_outbox_events
-			DROP CONSTRAINT IF EXISTS chk_task_outbox_events_status;
-		ALTER TABLE task_outbox_events
-			ADD CONSTRAINT chk_task_outbox_events_status
-			CHECK (status IN ('pending', 'publishing', 'published'));
-		DROP INDEX IF EXISTS uq_task_outbox_events_unpublished_task_run;
-		CREATE UNIQUE INDEX uq_task_outbox_events_unpublished_task_run
-			ON task_outbox_events (task_run_id, event_type)
-			WHERE status <> 'published';
-	`)
-	return err
 }
 
 type schedulerOutboxFixture struct {
