@@ -202,8 +202,8 @@ func TestServiceQueueDueRetryTaskRunsDispatchesNothingWhenNoRowsChanged(t *testi
 	if repo.claims != 0 {
 		t.Fatalf("expected no outbox claim when no rows changed, got %d", repo.claims)
 	}
-	if !strings.Contains(logs.String(), `"reason":"no_due_retry_task_runs"`) {
-		t.Fatalf("expected no-op retry scheduler log, got %s", logs.String())
+	if logs.Len() != 0 {
+		t.Fatalf("expected an empty retry scan to stay quiet, got %s", logs.String())
 	}
 }
 

@@ -71,10 +71,7 @@ func (s *Service) QueueDueRetryTaskRuns(ctx context.Context, now time.Time) erro
 		return err
 	}
 	if len(taskRuns) == 0 {
-		slog.InfoContext(ctx, "scheduler_noop",
-			slog.String("reason", "no_due_retry_task_runs"),
-		)
-		return nil
+		return nil // Polled continuously; an empty scan is not worth a log line.
 	}
 	s.addMetric("goflow_task_runs_queued_total", len(taskRuns))
 

@@ -243,6 +243,7 @@ func TestServiceProcessOneDoesNotAckWhenClaimFailsForNonDuplicateTask(t *testing
 func TestServiceProcessOneAcknowledgesDuplicateMessagesForKnownNonQueuedStates(t *testing.T) {
 	statuses := []workflow.TaskRunStatus{
 		workflow.TaskRunStatusRunning,
+		workflow.TaskRunStatusRetryWait,
 		workflow.TaskRunStatusCompleted,
 		workflow.TaskRunStatusFailed,
 		workflow.TaskRunStatusDeadLetter,

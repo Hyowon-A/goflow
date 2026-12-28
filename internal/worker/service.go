@@ -272,7 +272,7 @@ func (s *Service) handleUnclaimableTaskRun(ctx context.Context, message queue.Re
 	}
 
 	switch status {
-	case workflow.TaskRunStatusRunning, workflow.TaskRunStatusCompleted, workflow.TaskRunStatusFailed, workflow.TaskRunStatusDeadLetter:
+	case workflow.TaskRunStatusRunning, workflow.TaskRunStatusRetryWait, workflow.TaskRunStatusCompleted, workflow.TaskRunStatusFailed, workflow.TaskRunStatusDeadLetter:
 		slog.InfoContext(ctx, "duplicate_task_message",
 			slog.String("workflow_id", message.WorkflowID),
 			slog.String("workflow_run_id", message.WorkflowRunID),

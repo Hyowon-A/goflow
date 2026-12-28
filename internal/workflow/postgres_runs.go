@@ -419,6 +419,12 @@ func (r *PostgresRepository) RecoverExpiredRunningTaskRuns(ctx context.Context) 
 		WHERE tr.status = $1
 			AND tr.lease_expires_at IS NOT NULL
 			AND tr.lease_expires_at <= now()
+			AND NOT EXISTS (
+				SELECT 1
+				FROM task_outbox_events e
+				WHERE e.task_run_id = tr.id
+					AND e.status <> 'published'
+			)
 		ORDER BY tr.lease_expires_at, tr.id
 		FOR UPDATE OF tr SKIP LOCKED
 	`, TaskRunStatusRunning)
@@ -506,7 +512,6 @@ func (r *PostgresRepository) RecoverExpiredRunningTaskRuns(ctx context.Context) 
 			_, err = tx.Exec(ctx, `
 				INSERT INTO task_outbox_events (id, workflow_id, workflow_run_id, task_id, task_run_id)
 				VALUES ($1, $2, $3, $4, $5)
-				ON CONFLICT DO NOTHING
 			`, uuid.NewString(), recoveredTaskRun.WorkflowID, recoveredTaskRun.WorkflowRunID, recoveredTaskRun.TaskID, recoveredTaskRun.ID)
 			if err != nil {
 				return nil, fmt.Errorf("create recovered task outbox event: %w", err)
@@ -719,6 +724,14 @@ func (r *PostgresRepository) QueueDueRetryTaskRuns(ctx context.Context, now time
 			AND tr.status = $2
 			AND tr.next_retry_at <= $3
 			AND tr.attempt_count < COALESCE((t.config->'retry'->>'max_attempts')::int, 1)
+			-- One unpublished event per task run: wait for the previous event so a
+			-- queued task always has its own message on the way.
+			AND NOT EXISTS (
+				SELECT 1
+				FROM task_outbox_events e
+				WHERE e.task_run_id = tr.id
+					AND e.status <> 'published'
+			)
 		RETURNING tr.id, tr.workflow_id, tr.workflow_run_id, tr.task_id, tr.status
 	`, TaskRunStatusQueued, TaskRunStatusRetryWait, now)
 	if err != nil {

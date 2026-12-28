@@ -5,6 +5,7 @@ package testdb
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,18 +19,13 @@ const defaultURL = "postgres://goflow:goflow@localhost:5433/goflow?sslmode=disab
 // Open recreates goflow_test_<name> on the DATABASE_URL server and applies every
 // migration. Callers skip their tests when it fails because PostgreSQL is down.
 func Open(ctx context.Context, name string) (*pgxpool.Pool, error) {
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		url = defaultURL
-	}
-
-	admin, err := pgx.Connect(ctx, url)
+	admin, err := pgx.Connect(ctx, baseURL())
 	if err != nil {
 		return nil, err
 	}
 	defer admin.Close(ctx)
 
-	dbName := "goflow_test_" + name
+	dbName := databaseName(name)
 	quoted := pgx.Identifier{dbName}.Sanitize()
 	for _, statement := range []string{
 		"DROP DATABASE IF EXISTS " + quoted + " WITH (FORCE)",
@@ -40,12 +36,11 @@ func Open(ctx context.Context, name string) (*pgxpool.Pool, error) {
 		}
 	}
 
-	cfg, err := pgxpool.ParseConfig(url)
+	url, err := URL(name)
 	if err != nil {
 		return nil, err
 	}
-	cfg.ConnConfig.Database = dbName
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
 	}
@@ -54,6 +49,25 @@ func Open(ctx context.Context, name string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	return pool, nil
+}
+
+// URL is the connection string for the database Open creates for name.
+func URL(name string) (string, error) {
+	parsed, err := url.Parse(baseURL())
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = "/" + databaseName(name)
+	return parsed.String(), nil
+}
+
+func databaseName(name string) string { return "goflow_test_" + name }
+
+func baseURL() string {
+	if value := os.Getenv("DATABASE_URL"); value != "" {
+		return value
+	}
+	return defaultURL
 }
 
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
