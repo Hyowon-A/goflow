@@ -39,21 +39,9 @@ scaling.
 
 ![Client, GoFlow API, PostgreSQL, Redis Streams and Go workers](docs/images/system-architecture.svg)
 
-A task that runs normally:
+How a workflow runs, from the request to the result:
 
-```mermaid
-flowchart TD
-    Queue["Queue the task and insert its outbox event<br/>(one PostgreSQL transaction)"] --> Publish[Publish the event to Redis]
-    Publish --> Receive[A worker receives the message]
-    Receive --> Claim{"Claim in PostgreSQL:<br/>queued to running"}
-    Claim -->|claimed| Execute[Execute and renew the lease]
-    Claim -->|already running or finished| Ack
-    Execute --> Save[Save the result]
-    Save -->|retryable failure| Retry[Wait, then queue again]
-    Retry --> Queue
-    Save -->|completed| Next[Queue tasks that are now ready,<br/>or finish the workflow run]
-    Next --> Ack[Acknowledge the message]
-```
+![Twelve steps from the client request, through task execution, to the finished workflow](docs/images/workflow-execution.svg)
 
 When a process dies, any running worker recovers what it left behind:
 
