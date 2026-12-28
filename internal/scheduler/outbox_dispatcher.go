@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Hyowon-A/goflow/internal/fault"
 	"github.com/Hyowon-A/goflow/internal/queue"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 )
@@ -36,6 +37,10 @@ func (d *OutboxDispatcher) DispatchPendingTaskOutboxEvents(ctx context.Context) 
 	events, err := d.repo.ClaimPendingTaskOutboxEvents(ctx)
 	if err != nil {
 		return err
+	}
+
+	if len(events) > 0 {
+		fault.Point("after_outbox_claim")
 	}
 
 	for _, event := range events {

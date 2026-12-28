@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -181,7 +182,7 @@ func runWorker(ctx context.Context, cfg config.Config, executors worker.Executor
 }
 
 func newExecutorRegistry() worker.ExecutorRegistry {
-	return worker.NewExecutorRegistry(map[string]worker.Executor{
+	executors := map[string]worker.Executor{
 		worker.ExecutorTypeSleep:              worker.SleepExecutor{},
 		worker.ExecutorTypeLog:                worker.NewLogExecutor(log.Default()),
 		worker.ExecutorTypeRandomFail:         worker.NewRandomFailExecutor(nil),
@@ -191,7 +192,9 @@ func newExecutorRegistry() worker.ExecutorRegistry {
 		recallify.ExecutorTypeValidateMCQs:    recallify.RecallifyValidateMCQsExecutor{},
 		recallify.ExecutorTypeMergeStudySet:   recallify.RecallifyMergeStudySetExecutor{},
 		recallify.ExecutorTypeNotifyCallback:  recallify.RecallifyNotifyCallbackExecutor{},
-	})
+	}
+	maps.Copy(executors, benchExecutors())
+	return worker.NewExecutorRegistry(executors)
 }
 
 func workerMetricsHandler(registry *metrics.Registry) http.Handler {

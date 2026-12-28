@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Hyowon-A/goflow/internal/fault"
 	"github.com/Hyowon-A/goflow/internal/queue"
 	"github.com/Hyowon-A/goflow/internal/workflow"
 )
@@ -99,6 +100,7 @@ func (s *Service) ProcessOne(ctx context.Context) error {
 		return err
 	}
 
+	fault.Point("after_receive")
 	if message.Reclaimed {
 		s.incMetric("goflow_worker_messages_reclaimed_total")
 	}
