@@ -13,7 +13,7 @@ worker:
 	go run ./cmd/worker
 
 test:
-	go test ./...
+	go test -p 1 ./... # packages share one database
 
 fmt:
 	gofmt -w .

@@ -636,7 +636,7 @@ func TestValidInserts_SameTaskNameAcrossDifferentWorkflows(t *testing.T) {
 	}
 
 	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE name = 'extract'`).Scan(&count); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE name = 'extract' AND workflow_id IN ($1, $2)`, workflowAID, workflowBID).Scan(&count); err != nil {
 		t.Fatalf("count same-name tasks: %v", err)
 	}
 	if count != 2 {
