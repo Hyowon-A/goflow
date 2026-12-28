@@ -80,9 +80,15 @@ so the task does not loop forever.
 
 Supported retry policy fields live under task `config.retry`:
 
-- `max_attempts`
-- `initial_delay`
-- `multiplier`
+```json
+{
+  "retry": {
+    "max_attempts": 3,
+    "initial_delay": "1s",
+    "multiplier": 2
+  }
+}
+```
 
 Missing policy defaults to one attempt. Delays use Go duration strings. Jitter
 is intentionally not implemented.

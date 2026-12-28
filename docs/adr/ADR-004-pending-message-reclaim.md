@@ -76,7 +76,7 @@ acknowledged without running in `goflow_worker_duplicate_messages_total`.
 ## AI-Assisted Review Record
 
 The design and code were AI-generated from the project plan. "Accepted" and
-"modified" describe what is in the code; the project owner's review is pending.
+"modified" describe what is in the code. The project owner has reviewed this ADR.
 
 - **Accepted:** `XAUTOCLAIM` with cursor handling; reuse of the normal claim path.
 - **Modified:** the idle limit reuses the worker lease instead of a new setting.

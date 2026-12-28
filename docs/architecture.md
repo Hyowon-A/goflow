@@ -28,7 +28,7 @@ PostgreSQL stores both reusable workflow definitions and runtime execution
 state. The schema keeps these concepts separate so workflow structure can be
 reused across many runs without overwriting execution history.
 
-![GoFlow database schema](images/database-schema.png)
+![GoFlow database schema](images/database-schema.svg)
 
 Definition tables:
 
@@ -41,6 +41,7 @@ Execution tables:
 - `workflow_runs`
 - `task_runs`
 - `task_attempts`
+- `task_outbox_events`
 
 `workflow_runs` represents one execution of a workflow definition. `task_runs`
 represents one logical execution of a task inside that workflow run.
@@ -49,6 +50,9 @@ attempt number, status, timestamps and failure reason.
 Claimed task runs also store `locked_by`, `lease_expires_at` and
 `last_heartbeat_at` so a worker can renew ownership while it executes and a
 later recovery pass can reclaim work from crashed workers.
+`task_outbox_events` holds the Redis messages still to be published. A dispatcher
+claims an event with `claim_token` until `lease_expires_at`, so another process can
+publish it if the first one stops.
 
 Runtime input and output values live on run tables. Definition-level schemas
 and task executor configuration live on definition tables.
@@ -192,6 +196,7 @@ Implemented API endpoints:
 | `GET` | `/workflows/{workflowID}/runs/{workflowRunID}` | Read workflow-run status, input and output. |
 | `GET` | `/workflows/{workflowID}/runs/{workflowRunID}/task-runs` | List task-run statuses for one workflow run. |
 | `GET` | `/workflows/{workflowID}/runs/{workflowRunID}/task-runs/{taskRunID}/attempts` | List task attempts and failure reasons. |
+| `POST` | `/demos/recallify/runs` | Create and queue a Recallify demo workflow against a supplied backend URL. |
 | `GET` | `/health` | Return API liveness. |
 | `GET` | `/ready` | Check PostgreSQL readiness. |
 | `GET` | `/metrics` | Return process-local Prometheus text metrics. |
@@ -213,6 +218,18 @@ turn database failures into stable API errors, including duplicate task names,
 duplicate dependencies, missing workflows and invalid task references.
 Dependency cycle validation returns a stable `dependency_cycle` error with
 `400 Bad Request`.
+
+API errors use one JSON shape:
+
+```json
+{
+  "error": "validation_error",
+  "message": "request failed validation",
+  "request_id": "request-id"
+}
+```
+
+The API returns the caller's `X-Request-ID`, or generates one when it is missing.
 
 ## Observability
 

@@ -5,7 +5,6 @@ other and are not production capacity figures. Raw results are in `results/`.
 
 - [Throughput with separate worker processes](#throughput) (this page)
 - [Failure report](failure-report.md): what happens when workers are killed
-- [Older in-process benchmark](#older-in-process-benchmark)
 
 ## Throughput
 
@@ -67,22 +66,6 @@ shrinks because each task takes longer to process as workers are added:
 **The remaining cause has not been identified.** More than half of each task's time is
 spent outside the task itself, on database and Redis calls. Timing those calls one by
 one would be the next step. CPU used by PostgreSQL was not measured.
-
-## Older In-Process Benchmark
-
-`scripts/local_scaling.sh` runs all workers inside one process and submits all
-workflows at once. Its latency therefore includes a long wait in the queue, and its
-**numbers cannot be compared with the table above.** The script stops PostgreSQL and
-Redis when it exits.
-
-| Scenario | Workers | Runs | Completed | Failed | p50 | p95 | Elapsed |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| loadcheck | 1 | 50 | 50 | 0 | 2.44s | 2.58s | 2.93s |
-| loadcheck | 3 | 50 | 50 | 0 | 1.08s | 1.11s | 1.51s |
-| loadcheck | 5 | 50 | 50 | 0 | 0.84s | 0.89s | 1.10s |
-| recallify fake | 1 | 10 | 10 | 0 | 0.60s | 0.60s | 0.72s |
-| recallify fake | 3 | 10 | 10 | 0 | 0.23s | 0.25s | 0.53s |
-| recallify fake | 5 | 10 | 10 | 0 | 0.15s | 0.17s | 0.35s |
 
 ## Adding Results
 

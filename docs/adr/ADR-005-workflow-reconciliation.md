@@ -76,7 +76,7 @@ task's attempts.
 ## AI-Assisted Review Record
 
 The design and code were AI-generated from the project plan. "Accepted" and
-"modified" describe what is in the code; the project owner's review is pending.
+"modified" describe what is in the code. The project owner has reviewed this ADR.
 
 - **Accepted:** the three conditions; reuse of the existing queue and finalize
   operations; no cursor.

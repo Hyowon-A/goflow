@@ -220,12 +220,6 @@ Run the worker service tests:
 go test ./internal/worker -v
 ```
 
-Run the load-check unit tests:
-
-```sh
-go test ./cmd/loadcheck -v
-```
-
 Run the Recallify and incident-report command tests:
 
 ```sh

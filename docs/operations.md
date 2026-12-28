@@ -8,6 +8,29 @@ services and local `.env.example` defaults: PostgreSQL on port `5433`, Redis on
 port `6379`, API on port `8081`, stream `goflow:tasks` and consumer group
 `goflow-workers`.
 
+## Configuration
+
+The API and workers load configuration from the environment or a local `.env` file.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `APP_ENV` | No | `development` | Runtime environment name. |
+| `HTTP_PORT` | No | `8080` | API listen port. |
+| `DATABASE_URL` | Yes | None | PostgreSQL connection string. |
+| `REDIS_ADDR` | No | `localhost:6379` | Redis address used by the queue publisher and worker consumer. |
+| `QUEUE_STREAM_NAME` | No | `goflow:tasks` | Redis stream used for task messages. |
+| `WORKER_ID` | No | Generated | Worker consumer name used for Redis consumer groups and task-run claims. |
+| `QUEUE_CONSUMER_GROUP` | No | `goflow-workers` | Redis consumer group used by workers. |
+| `QUEUE_BLOCK_TIMEOUT` | No | `1s` | Blocking read timeout for worker Redis reads. |
+| `WORKER_LEASE_DURATION` | No | `30s` | Time a worker owns a claimed task before it is recoverable. Also how long a message must be idle before another worker takes it over. |
+| `WORKER_HEARTBEAT_INTERVAL` | No | `10s` | Interval for extending active task-run leases. Must be shorter than `WORKER_LEASE_DURATION`. |
+| `WORKER_RECOVERY_INTERVAL` | No | `30s` | Interval for recovering expired leases and reconciling workflow runs. |
+| `WORKER_METRICS_PORT` | No | Empty | Worker metrics listen port. Empty disables the worker metrics HTTP server. |
+
+The provided `.env.example` points at the local Docker Compose PostgreSQL
+instance on port `5433` and Redis on port `6379`. It also sets `HTTP_PORT=8081`,
+which overrides the code default during local development.
+
 ## Workflow Incident Report
 
 Use the incident-report command when a workflow run is stuck or failed:
@@ -259,3 +282,15 @@ Selected operational metrics:
 ```sh
 curl -sS http://localhost:8081/metrics | rg 'goflow_outbox_pending|goflow_worker_lease_recoveries_total'
 ```
+
+### Prometheus And Grafana
+
+The worker exposes `GET /metrics` and `GET /health` when `WORKER_METRICS_PORT` is set:
+
+```sh
+WORKER_METRICS_PORT=9091 make worker
+make observability-up
+```
+
+Prometheus listens on `http://localhost:9090`. Grafana listens on
+`http://localhost:3000` and provisions the `GoFlow Local` dashboard.
